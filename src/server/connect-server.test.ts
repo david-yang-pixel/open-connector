@@ -1497,6 +1497,36 @@ describe("ConnectServer", () => {
     expect(JSON.stringify(entries)).not.toContain('secret"');
   });
 
+  it("reveals only the selected connection's API key to an administrator", async () => {
+    const app = createTestServer([apiKeyProvider], {
+      auth: { adminToken: "admin-token", runtimeToken: "runtime-token" },
+    }).createApp();
+    const headers = { authorization: "Bearer admin-token", "content-type": "application/json" };
+    for (const connectionName of ["work", "personal"]) {
+      const saved = await app.request("/api/connections/example", {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ authType: "api_key", connectionName, values: { apiKey: `key-${connectionName}` } }),
+      });
+      expect(saved.status).toBe(200);
+      expect(await saved.text()).not.toContain(`key-${connectionName}`);
+    }
+
+    const secretPath = "/api/connections/example/settings/secrets";
+    const path = `${secretPath}/apiKey?connectionName=work`;
+    expect((await app.request(path, { headers: { authorization: "Bearer runtime-token" } })).status).toBe(401);
+    const revealed = await app.request(path, { headers });
+    expect(revealed.status).toBe(200);
+    expect(revealed.headers.get("cache-control")).toBe("no-store");
+    await expect(revealed.json()).resolves.toEqual({
+      service: "example",
+      connectionName: "work",
+      field: "apiKey",
+      value: "key-work",
+    });
+    expect((await app.request(`${secretPath}/values?connectionName=work`, { headers })).status).toBe(400);
+  });
+
   it("rejects malformed JSON request bodies", async () => {
     const app = createTestServer([
       {

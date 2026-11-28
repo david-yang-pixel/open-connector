@@ -2120,7 +2120,7 @@ function createConnectionSecretPath(): Record<string, unknown> {
   return {
     get: {
       tags: ["Connections"],
-      summary: "Reveal one saved secret custom credential value.",
+      summary: "Reveal the saved API key or one secret field of a custom credential.",
       description: "Available only when an admin token is configured. Responses are marked no-store.",
       parameters: [
         { name: "field", in: "path", required: true, schema: { type: "string" }, description: "Secret field key." },

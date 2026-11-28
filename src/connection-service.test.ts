@@ -543,16 +543,16 @@ describe("ConnectionService", () => {
       values: { host: "localhost", password: "secret" },
     });
 
-    await expect(service.revealCustomCredentialSecret("database", "work", "password")).resolves.toEqual({
+    await expect(service.revealConnectionSecret("database", "work", "password")).resolves.toEqual({
       service: "database",
       connectionName: "work",
       field: "password",
       value: "secret",
     });
-    await expect(service.revealCustomCredentialSecret("database", "work", "host")).rejects.toMatchObject({
+    await expect(service.revealConnectionSecret("database", "work", "host")).rejects.toMatchObject({
       code: "invalid_input",
     });
-    await expect(service.revealCustomCredentialSecret("database", "missing", "password")).rejects.toMatchObject({
+    await expect(service.revealConnectionSecret("database", "missing", "password")).rejects.toMatchObject({
       code: "connection_not_found",
     });
   });

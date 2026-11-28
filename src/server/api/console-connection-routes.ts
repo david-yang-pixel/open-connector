@@ -128,7 +128,7 @@ export function createConsoleConnectionRoutes({
     context.header("cache-control", "no-store");
     return writeConnectionResult(
       context,
-      connections.revealCustomCredentialSecret(service, connectionName, field).then((secret) => {
+      connections.revealConnectionSecret(service, connectionName, field).then((secret) => {
         logger?.info({ service, connectionName: secret.connectionName, field }, "connection secret revealed");
         return secret;
       }),
