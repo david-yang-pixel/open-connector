@@ -190,7 +190,7 @@ interface SavedSecretInputProps {
   actions?: ReactNode;
 }
 
-interface CustomCredentialSecretResponse {
+interface ConnectionSecretResponse {
   field: string;
   value: string;
 }
@@ -1378,7 +1378,7 @@ function ProviderDetail(props: ProviderDetailProps): ReactNode {
             />
           ) : selectedAuth ? (
             <ConnectionForm
-              key={`${selectedAuth.type}:${creatingConnection ? "new" : selectedConnectionName}`}
+              key={`${props.provider.service}:${selectedAuth.type}:${creatingConnection ? "new" : `edit:${selectedConnectionName}`}`}
               provider={props.provider}
               auth={selectedAuth}
               connection={selectedConnection}
@@ -1860,10 +1860,13 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
   const [storedSecretFields, setStoredSecretFields] = useState<string[]>([]);
   const [clearedSecretFields, setClearedSecretFields] = useState<string[]>([]);
   const [revealedSecretFields, setRevealedSecretFields] = useState<string[]>([]);
+  const secretReads = useRef(new Map<string, symbol>());
   const [fetchedSecretValues, setFetchedSecretValues] = useState<Record<string, string>>({});
   const stopOAuthRefreshPolling = useRef<(() => void) | undefined>(undefined);
   const authDescription = props.auth.type === "custom_credential" ? props.auth.description : undefined;
   const connectedCustomCredential = props.connection != null && props.auth.type === "custom_credential";
+  const connectedApiKey =
+    props.auth.type === "api_key" && props.connection?.authType === "api_key" && !props.connection.saas;
   const fields = credentialFieldsFor(props.auth);
   const showActions = shouldShowConnectionActions(props.auth);
   const connected = props.connection != null;
@@ -1956,6 +1959,7 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
       return;
     }
 
+    secretReads.current.clear();
     const connectionName = props.connectionName.trim();
     setStatus(
       props.auth.type === "oauth2"
@@ -1976,6 +1980,9 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
           `/api/connections/${props.provider.service}`,
           credentialConnectionRequestBody("api_key", connectionName, values),
         );
+        setValues((current) => ({ ...current, apiKey: "" }));
+        setRevealedSecretFields([]);
+        setFetchedSecretValues({});
       } else if (props.auth.type === "custom_credential") {
         if (connectedCustomCredential) {
           await apiPatch(
@@ -2063,6 +2070,7 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
   }
 
   async function disconnect(): Promise<void> {
+    secretReads.current.clear();
     setPending(true);
     setStatus(t("providers.connectionMessages.disconnecting"));
     try {
@@ -2084,6 +2092,7 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
   function applyCustomSettings(
     settings: Pick<CustomCredentialSettingsResponse, "values" | "storedSecretFields">,
   ): void {
+    secretReads.current.clear();
     setValues(settings.values);
     setStoredSecretFields(settings.storedSecretFields ?? []);
     setClearedSecretFields([]);
@@ -2126,21 +2135,29 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
       setRevealedSecretFields((current) => [...current.filter((key) => key !== field), field]);
       return;
     }
+    const read = Symbol(field);
+    secretReads.current.set(field, read);
     setStatus(t("providers.secretField.revealing"));
     try {
-      const response = await apiGet<CustomCredentialSecretResponse>(
+      const response = await apiGet<ConnectionSecretResponse>(
         connectionSecretPath(props.provider.service, props.connectionName, field),
       );
+      if (secretReads.current.get(field) !== read) return;
       setValues((current) => ({ ...current, [field]: response.value }));
+      secretReads.current.delete(field);
       setFetchedSecretValues((current) => ({ ...current, [field]: response.value }));
       setRevealedSecretFields((current) => [...current.filter((key) => key !== field), field]);
       setStatus(null);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : t("providers.secretField.revealFailed"));
+      if (secretReads.current.get(field) === read) {
+        secretReads.current.delete(field);
+        setStatus(error instanceof Error ? error.message : t("providers.secretField.revealFailed"));
+      }
     }
   }
 
   function hideSecret(field: string): void {
+    if (secretReads.current.delete(field)) setStatus(null);
     setRevealedSecretFields((current) => current.filter((key) => key !== field));
     // An unchanged revealed value goes back to "saved, kept when blank", so nothing stays on screen.
     if (fetchedSecretValues[field] !== undefined && values[field] === fetchedSecretValues[field]) {
@@ -2157,12 +2174,15 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
   }
 
   function savedSecretInputProps(field: CredentialField): SavedSecretInputProps {
-    if (!connectedCustomCredential || !field.secret || !storedSecretFields.includes(field.key)) return {};
+    const savedCustomSecret = connectedCustomCredential && field.secret && storedSecretFields.includes(field.key);
+    if (!savedCustomSecret && !(connectedApiKey && field.key === "apiKey")) return {};
     const cleared = clearedSecretFields.includes(field.key);
     const revealed = revealedSecretFields.includes(field.key);
     return {
-      placeholder: t(cleared ? "providers.secretField.clearedPlaceholder" : "providers.secretField.savedPlaceholder"),
-      required: cleared ? field.required : false,
+      placeholder: savedCustomSecret
+        ? t(cleared ? "providers.secretField.clearedPlaceholder" : "providers.secretField.savedPlaceholder")
+        : undefined,
+      required: savedCustomSecret && !cleared ? false : field.required,
       revealed,
       actions: cleared ? (
         <Button variant="outline" size="sm" type="button" onClick={() => setSecretCleared(field.key, false)}>
@@ -2175,6 +2195,7 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
             variant="outline"
             size="sm"
             type="button"
+            disabled={pending}
             onClick={() => (revealed ? hideSecret(field.key) : void revealSecret(field.key))}
           >
             {revealed ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -2300,7 +2321,11 @@ function ConnectionForm(props: ConnectionFormProps): ReactNode {
           key={field.key}
           field={field}
           value={values[field.key] ?? ""}
-          onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))}
+          onChange={(value) => {
+            secretReads.current.delete(field.key);
+            setStatus(null);
+            setValues((current) => ({ ...current, [field.key]: value }));
+          }}
           {...savedSecretInputProps(field)}
         />
       ))}

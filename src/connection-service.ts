@@ -100,8 +100,8 @@ export interface CustomCredentialSettingsSummary {
   storedSecretFields: string[];
 }
 
-/** One saved secret custom credential value, returned only when an administrator asks to reveal it. */
-export interface CustomCredentialSecretValue {
+/** One saved connection secret, returned only when an administrator asks to reveal it. */
+export interface ConnectionSecretValue {
   service: string;
   connectionName: string;
   field: string;
@@ -539,37 +539,52 @@ export class ConnectionService {
   }
 
   /** Return one saved secret value so an administrator can check what a connection was configured with. */
-  async revealCustomCredentialSecret(
+  async revealConnectionSecret(
     service: string,
     connectionNameInput: string | undefined,
     fieldKey: string,
-  ): Promise<CustomCredentialSecretValue> {
+  ): Promise<ConnectionSecretValue> {
     const provider = this.getProvider(service);
-    if (!this.supportsAuth(provider, "custom_credential")) {
-      throw new ConnectionError("unsupported_auth_type", `${service} does not support custom_credential.`);
-    }
     const connectionName = normalizeConnectionName(connectionNameInput);
-    const stored = await this.getStoredCustomCredential(service, connectionName);
-    const field = this.getCustomCredentialDefinition(provider).fields.find((candidate) => candidate.key === fieldKey);
-    if (!field?.secret) {
-      throw new ConnectionError("invalid_input", `${fieldKey} is not a secret credential field of ${service}.`);
+    const { credential } = await this.getStoredLocalConnection(service, connectionName);
+    let value: string | undefined;
+    if (credential.authType === "api_key" && this.supportsAuth(provider, "api_key")) {
+      if (fieldKey !== "apiKey") {
+        throw new ConnectionError("invalid_input", "Only the API key can be revealed for this connection.");
+      }
+      value = credential.apiKey;
+    } else if (credential.authType === "custom_credential" && this.supportsAuth(provider, "custom_credential")) {
+      const field = this.getCustomCredentialDefinition(provider).fields.find((candidate) => candidate.key === fieldKey);
+      if (!field?.secret) {
+        throw new ConnectionError("invalid_input", `${fieldKey} is not a secret credential field of ${service}.`);
+      }
+      value = credential.values[fieldKey];
+    } else {
+      throw new ConnectionError("unsupported_auth_type", `${service} connection has no revealable credentials.`);
     }
-    const value = stored.credential.values[fieldKey];
     if (!value) {
       throw new ConnectionError("invalid_input", `${service} connection ${connectionName} has no saved ${fieldKey}.`);
     }
     return { service, connectionName, field: fieldKey, value };
   }
 
-  private async getStoredCustomCredential(
-    service: string,
-    connectionName: string,
-  ): Promise<StoredLocalConnection & { credential: Extract<ResolvedCredential, { authType: "custom_credential" }> }> {
+  private async getStoredLocalConnection(service: string, connectionName: string): Promise<StoredLocalConnection> {
     const stored = await this.store.get(service, connectionName);
     if (!stored) {
       throw new ConnectionError("connection_not_found", `${service} connection not found: ${connectionName}.`);
     }
-    if (stored.source === "saas" || stored.credential.authType !== "custom_credential") {
+    if (stored.source === "saas") {
+      throw new ConnectionError("unsupported_auth_type", "SaaS credentials are not available locally.");
+    }
+    return stored;
+  }
+
+  private async getStoredCustomCredential(
+    service: string,
+    connectionName: string,
+  ): Promise<StoredLocalConnection & { credential: Extract<ResolvedCredential, { authType: "custom_credential" }> }> {
+    const stored = await this.getStoredLocalConnection(service, connectionName);
+    if (stored.credential.authType !== "custom_credential") {
       throw new ConnectionError("unsupported_auth_type", `${service} connection does not use custom_credential.`);
     }
     return { ...stored, credential: stored.credential };
