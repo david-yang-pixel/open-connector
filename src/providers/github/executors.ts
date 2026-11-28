@@ -25,6 +25,7 @@ import { pullRequestActionHandlers } from "./runtime-pull-request.ts";
 import { releaseActionHandlers } from "./runtime-release.ts";
 import { repositoryActionHandlers } from "./runtime-repository.ts";
 import { searchActionHandlers } from "./runtime-search.ts";
+import { repositorySecretActionHandlers } from "./runtime-secrets.ts";
 import { githubApiBaseUrl, githubApiVersion, githubDefaultAcceptHeader, githubRequestJson } from "./runtime-shared.ts";
 import { githubRepoEvent } from "./trigger-on-repo-event.ts";
 import { githubPullRequestListener } from "./trigger-watch-pull-request.ts";
@@ -39,6 +40,7 @@ const { get_current_user, ...installationHandlers } = combineProviderActionHandl
   pullRequestActionHandlers,
   releaseActionHandlers,
   searchActionHandlers,
+  repositorySecretActionHandlers,
 );
 
 export const executors: ProviderExecutors = {

@@ -31,6 +31,7 @@ interface GitHubJsonRequest {
 }
 
 interface GitHubNoContentRequest {
+  signal?: AbortSignal;
   method: string;
   path: string;
   body?: Record<string, unknown>;
@@ -74,6 +75,7 @@ export async function githubRequestNoContent(input: GitHubNoContentRequest): Pro
   const url = buildGitHubUrl(input.path);
   const response = await input.fetcher(url, {
     method: input.method,
+    signal: input.signal,
     headers: githubHeaders(input.accessToken, input.body !== undefined),
     body: input.body === undefined ? undefined : JSON.stringify(input.body),
   });
