@@ -3,6 +3,8 @@ import type { ExecutionContext, ResolvedCredential } from "../../core/types.ts";
 import { cryptoBoxKeyPair, cryptoBoxSealOpen } from "@serenity-kit/noble-sodium";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateActionInput } from "../../core/validation.ts";
+import { defaultProviderRequestTimeoutMs } from "../provider-runtime.ts";
 import { githubActions } from "./actions.ts";
 import { clearGitHubInstallationTokenCache } from "./app-installation.ts";
 import { credentialValidators, executors, proxy } from "./executors.ts";
@@ -214,6 +216,11 @@ describe("GitHub repository Actions secrets", () => {
   const repository = { owner: "bakey", repo: "Kairos" };
   const secretName = "DEPLOY_TOKEN";
 
+  it("classifies replacing a secret as destructive", () => {
+    const action = githubActions.find(({ name }) => name === "create_or_update_repository_secret");
+    expect(action?.operationType).toBe("destructive");
+  });
+
   it("forwards pagination and returns only secret metadata", async () => {
     const metadata = { name: secretName, created_at: "2025-01-01T00:00:00Z", updated_at: "2025-01-02T00:00:00Z" };
     const requests = stubFetch([
@@ -229,6 +236,17 @@ describe("GitHub repository Actions secrets", () => {
     expect(requests[0]!.method).toBe("GET");
     expect(requests[0]!.url).toBe("https://api.github.com/repos/bakey/Kairos/actions/secrets?per_page=1&page=2");
   });
+
+  it.each([null, { total_count: 0 }, { total_count: 1, secrets: [null] }, { total_count: "0", secrets: [] }])(
+    "reports a malformed listing as an upstream error (%j)",
+    async (payload) => {
+      stubFetch([() => (payload === null ? new Response(null) : Response.json(payload))]);
+
+      const result = await executors["github.list_repository_secrets"]!(repository, apiKeyContext);
+
+      expect(result).toMatchObject({ ok: false, error: { code: "provider_error", details: { status: 502 } } });
+    },
+  );
 
   it("deletes the named secret using a GitHub App installation token", async () => {
     const requests = stubFetch([() => mintResponse(), () => new Response(null, { status: 204 })]);
@@ -248,9 +266,10 @@ describe("GitHub repository Actions secrets", () => {
   it.each([201, 204])("writes a sealed secret and accepts GitHub's %i response", async (status) => {
     const { publicKey, privateKey } = cryptoBoxKeyPair();
     const keyId = "github-key-id";
-    const secretValue = "  部署令牌\n ";
+    const key = Buffer.from(publicKey).toString("base64");
+    const secretValue = status === 201 ? "  部署令牌\n " : "密".repeat(16_384);
     const requests = stubFetch([
-      () => Response.json({ key: Buffer.from(publicKey).toString("base64"), key_id: keyId }),
+      () => Response.json({ key: status === 201 ? key : ` ${key.replace(/=+$/u, "")} `, key_id: keyId }),
       () => new Response(null, { status }),
     ]);
 
@@ -272,8 +291,100 @@ describe("GitHub repository Actions secrets", () => {
     expect(new TextDecoder().decode(opened)).toBe(secretValue);
   });
 
-  it("stops before writing if GitHub returns a malformed public key", async () => {
-    const requests = stubFetch([() => Response.json({ key: "invalid", key_id: "github-key-id" })]);
+  it.each(["GitHub_TOKEN", "public-key", "9INVALID"])(
+    "rejects the secret name %s at both entry points",
+    async (name) => {
+      const requests = stubFetch([]);
+      const target = { ...repository, secretName: name };
+      for (const [actionId, input] of [
+        ["github.create_or_update_repository_secret", { ...target, secretValue: "example" }],
+        ["github.delete_repository_secret", target],
+      ] as const) {
+        const action = githubActions.find(({ id }) => id === actionId)!;
+        expect(validateActionInput(action, input).valid).toBe(false);
+        const result = await executors[actionId]!(input, apiKeyContext);
+        expect(result).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+      }
+      expect(requests).toHaveLength(0);
+    },
+  );
+
+  it("rejects a multibyte secret larger than 48 KiB before fetching the public key", async () => {
+    const requests = stubFetch([]);
+    const result = await executors["github.create_or_update_repository_secret"]!(
+      { ...repository, secretName, secretValue: "密".repeat(16_384) + "a" },
+      apiKeyContext,
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "invalid_input", message: expect.stringContaining("48 KiB") },
+    });
+    expect(requests).toHaveLength(0);
+  });
+
+  it.each([
+    ["github.list_repository_secrets", repository],
+    ["github.delete_repository_secret", { ...repository, secretName }],
+  ] as const)("forwards caller cancellation for %s", async (actionId, input) => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      const signal = init.signal!;
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        started.resolve();
+      });
+    });
+    const pending = executors[actionId]!(input, { ...apiKeyContext, signal: controller.signal });
+
+    await started.promise;
+    controller.abort();
+
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "provider_error", message: "GitHub request timed out", details: { status: 504 } },
+    });
+  });
+
+  it("shares the default timeout between fetching the public key and writing the secret", async () => {
+    vi.useFakeTimers();
+    try {
+      const { publicKey } = cryptoBoxKeyPair();
+      const key = Buffer.from(publicKey).toString("base64");
+      const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+        const signal = init!.signal!;
+        signal.throwIfAborted();
+        if (init!.method === "GET") {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+          return Response.json({ key, key_id: "github-key-id" });
+        }
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      });
+      vi.stubGlobal("fetch", fetcher);
+      const pending = executors["github.create_or_update_repository_secret"]!(
+        { ...repository, secretName, secretValue: "example" },
+        apiKeyContext,
+      );
+
+      await vi.advanceTimersByTimeAsync(defaultProviderRequestTimeoutMs - 1);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.mock.calls[1]?.[1]?.signal).toBe(fetcher.mock.calls[0]?.[1]?.signal);
+      expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({
+        ok: false,
+        error: { code: "provider_error", message: "GitHub request timed out", details: { status: 504 } },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["invalid", "YQ=="])("stops before writing if GitHub returns a malformed public key (%s)", async (key) => {
+    const requests = stubFetch([() => Response.json({ key, key_id: "github-key-id" })]);
 
     const result = await executors["github.create_or_update_repository_secret"]!(
       { ...repository, secretName, secretValue: "example" },

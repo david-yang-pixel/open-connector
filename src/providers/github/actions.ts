@@ -3,6 +3,7 @@ import type { ActionDefinition, JsonSchema } from "../../core/types.ts";
 import { s } from "../../core/json-schema.ts";
 import { defineProviderAction } from "../../core/provider-definition.ts";
 import { githubDeleteRepoScopes, githubRepoScopes, githubUserReadScopes, githubWorkflowScopes } from "./scopes.ts";
+import { repositorySecretMaxBytes, repositorySecretNamePattern } from "./secret-constraints.ts";
 
 const service = "github";
 
@@ -20,9 +21,12 @@ const workflowIdSchema = s.anyOf("The workflow ID or workflow file name, such as
   nonEmptyString,
   s.integer({ minimum: 1 }),
 ]);
-const repositorySecretNameSchema = s.nonEmptyString("The name of the repository Actions secret.", {
-  pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
-});
+const repositorySecretNameSchema = s.nonEmptyString(
+  "The repository Actions secret name. The GITHUB_ prefix is reserved.",
+  {
+    pattern: repositorySecretNamePattern,
+  },
+);
 const githubRequiredInputFields: Record<string, string[]> = {
   create_repository: ["name"],
   list_branches: ["owner", "repo"],
@@ -2755,14 +2759,17 @@ export const githubActions: ActionDefinition[] = [
   }),
   action({
     name: "create_or_update_repository_secret",
-    operationType: "write",
+    operationType: "destructive",
     description: "Create or replace a GitHub Actions repository secret using the repository's encryption key.",
     requiredScopes: githubRepoScopes,
     inputSchema: s.object({
       owner: nonEmptyString,
       repo: nonEmptyString,
       secretName: repositorySecretNameSchema,
-      secretValue: s.string("The plaintext value to encrypt and store. Whitespace and line breaks are preserved."),
+      secretValue: s.string(
+        "The plaintext value to encrypt and store, up to 48 KiB in UTF-8. Whitespace and line breaks are preserved.",
+        { maxLength: repositorySecretMaxBytes },
+      ),
     }),
     outputSchema: githubMutationAckSchema,
   }),
