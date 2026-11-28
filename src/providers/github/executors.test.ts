@@ -1,5 +1,6 @@
 import type { ExecutionContext, ResolvedCredential } from "../../core/types.ts";
 
+import { cryptoBoxKeyPair, cryptoBoxSealOpen } from "@serenity-kit/noble-sodium";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { githubActions } from "./actions.ts";
@@ -205,6 +206,81 @@ describe("GitHub App installation credential", () => {
     const result = await executors["github.get_repository"]!({ owner: "bakey", repo: "Kairos" }, installationContext);
 
     expect(result).toMatchObject({ ok: false, error: { message: "Bad credentials" } });
+    expect(requests).toHaveLength(1);
+  });
+});
+
+describe("GitHub repository Actions secrets", () => {
+  const repository = { owner: "bakey", repo: "Kairos" };
+  const secretName = "DEPLOY_TOKEN";
+
+  it("forwards pagination and returns only secret metadata", async () => {
+    const metadata = { name: secretName, created_at: "2025-01-01T00:00:00Z", updated_at: "2025-01-02T00:00:00Z" };
+    const requests = stubFetch([
+      () => Response.json({ total_count: 2, secrets: [{ ...metadata, value: "unexpected" }] }),
+    ]);
+
+    const result = await executors["github.list_repository_secrets"]!(
+      { ...repository, perPage: 1, page: 2 },
+      apiKeyContext,
+    );
+
+    expect(result).toEqual({ ok: true, output: { total_count: 2, secrets: [metadata] } });
+    expect(requests[0]!.method).toBe("GET");
+    expect(requests[0]!.url).toBe("https://api.github.com/repos/bakey/Kairos/actions/secrets?per_page=1&page=2");
+  });
+
+  it("deletes the named secret using a GitHub App installation token", async () => {
+    const requests = stubFetch([() => mintResponse(), () => new Response(null, { status: 204 })]);
+
+    const result = await executors["github.delete_repository_secret"]!(
+      { ...repository, secretName },
+      installationContext,
+    );
+
+    expect(result).toEqual({ ok: true, output: { ok: true } });
+    expect(requests[1]!.method).toBe("DELETE");
+    expect(requests[1]!.url).toBe("https://api.github.com/repos/bakey/Kairos/actions/secrets/DEPLOY_TOKEN");
+    expect(requests[1]!.headers.get("authorization")).toBe(`Bearer ${installationToken}`);
+    expect(requests[1]!.body).toBeNull();
+  });
+
+  it.each([201, 204])("writes a sealed secret and accepts GitHub's %i response", async (status) => {
+    const { publicKey, privateKey } = cryptoBoxKeyPair();
+    const keyId = "github-key-id";
+    const secretValue = "  部署令牌\n ";
+    const requests = stubFetch([
+      () => Response.json({ key: Buffer.from(publicKey).toString("base64"), key_id: keyId }),
+      () => new Response(null, { status }),
+    ]);
+
+    const result = await executors["github.create_or_update_repository_secret"]!(
+      { ...repository, secretName, secretValue },
+      apiKeyContext,
+    );
+
+    expect(result).toEqual({ ok: true, output: { ok: true } });
+    expect(requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+      ["GET", "/repos/bakey/Kairos/actions/secrets/public-key"],
+      ["PUT", "/repos/bakey/Kairos/actions/secrets/DEPLOY_TOKEN"],
+    ]);
+    const body = (await requests[1]!.json()) as { key_id: string; encrypted_value: string };
+    expect(body).toEqual({ key_id: keyId, encrypted_value: expect.any(String) });
+    const sealed = Buffer.from(body.encrypted_value, "base64");
+    expect(sealed.toString("base64")).toBe(body.encrypted_value);
+    const opened = cryptoBoxSealOpen({ ciphertext: sealed, publicKey, privateKey });
+    expect(new TextDecoder().decode(opened)).toBe(secretValue);
+  });
+
+  it("stops before writing if GitHub returns a malformed public key", async () => {
+    const requests = stubFetch([() => Response.json({ key: "invalid", key_id: "github-key-id" })]);
+
+    const result = await executors["github.create_or_update_repository_secret"]!(
+      { ...repository, secretName, secretValue: "example" },
+      apiKeyContext,
+    );
+
+    expect(result).toMatchObject({ ok: false, error: { code: "provider_error" } });
     expect(requests).toHaveLength(1);
   });
 });

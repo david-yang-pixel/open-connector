@@ -20,6 +20,9 @@ const workflowIdSchema = s.anyOf("The workflow ID or workflow file name, such as
   nonEmptyString,
   s.integer({ minimum: 1 }),
 ]);
+const repositorySecretNameSchema = s.nonEmptyString("The name of the repository Actions secret.", {
+  pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
+});
 const githubRequiredInputFields: Record<string, string[]> = {
   create_repository: ["name"],
   list_branches: ["owner", "repo"],
@@ -156,6 +159,9 @@ const githubRequiredInputFields: Record<string, string[]> = {
   enable_workflow: ["owner", "repo", "workflowId"],
   disable_workflow: ["owner", "repo", "workflowId"],
   list_workflow_run_artifacts: ["owner", "repo", "runId"],
+  list_repository_secrets: ["owner", "repo"],
+  delete_repository_secret: ["owner", "repo", "secretName"],
+  create_or_update_repository_secret: ["owner", "repo", "secretName", "secretValue"],
   update_release: ["owner", "repo", "releaseId"],
   delete_release: ["owner", "repo", "releaseId"],
   generate_release_notes: ["owner", "repo", "tagName"],
@@ -2718,6 +2724,47 @@ export const githubActions: ActionDefinition[] = [
       fileName: s.string("Optional ZIP filename override."),
     }),
     outputSchema: s.object({ file: s.unknown("The stored local transit file.") }),
+  }),
+  action({
+    name: "list_repository_secrets",
+    operationType: "read",
+    description: "List GitHub Actions repository secret names and their creation and update timestamps.",
+    requiredScopes: githubRepoScopes,
+    inputSchema: s.object({
+      owner: nonEmptyString,
+      repo: nonEmptyString,
+      perPage: s.integer({ minimum: 1, maximum: 100 }),
+      page: s.integer({ minimum: 1 }),
+    }),
+    outputSchema: s.object({
+      total_count: s.integer(),
+      secrets: s.array(s.object({ name: s.string(), created_at: s.string(), updated_at: s.string() })),
+    }),
+  }),
+  action({
+    name: "delete_repository_secret",
+    operationType: "destructive",
+    description: "Delete a GitHub Actions repository secret by name.",
+    requiredScopes: githubRepoScopes,
+    inputSchema: s.object({
+      owner: nonEmptyString,
+      repo: nonEmptyString,
+      secretName: repositorySecretNameSchema,
+    }),
+    outputSchema: githubMutationAckSchema,
+  }),
+  action({
+    name: "create_or_update_repository_secret",
+    operationType: "write",
+    description: "Create or replace a GitHub Actions repository secret using the repository's encryption key.",
+    requiredScopes: githubRepoScopes,
+    inputSchema: s.object({
+      owner: nonEmptyString,
+      repo: nonEmptyString,
+      secretName: repositorySecretNameSchema,
+      secretValue: s.string("The plaintext value to encrypt and store. Whitespace and line breaks are preserved."),
+    }),
+    outputSchema: githubMutationAckSchema,
   }),
   action({
     name: "update_release",
