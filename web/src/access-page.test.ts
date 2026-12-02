@@ -78,6 +78,7 @@ describe("AccessPage", () => {
           {
             id: "token-1",
             name: "Issue bot",
+            hasStoredToken: true,
             allowedActions: ["github.*"],
             blockedActions: ["github.delete_repository"],
             allowedProxies: ["github"],
@@ -112,6 +113,8 @@ describe("AccessPage", () => {
     expect(markup).toContain("github.delete_repository");
     expect(markup).toContain("Issue bot");
     expect(markup).toContain("Work bot");
+    expect(markup).toContain("providers.secretField.reveal");
+    expect(markup).toContain("access.secretUnavailable");
     expect(markup).toContain("access.policy.connectionsUnrestricted");
     expect(markup).toContain("access.policy.connectionsRestricted");
     expect(markup).toContain("work");

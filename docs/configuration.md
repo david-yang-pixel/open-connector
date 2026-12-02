@@ -95,9 +95,7 @@ once that token exists, anonymous management access is disabled. Unauthenticated
 remains available when no runtime authentication is configured or runtime auth mode is `none`.
 
 Create persistent runtime tokens from the web console Access tab or `POST /api/runtime-tokens`.
-Only token hashes are stored: the Node server stores persistent-token records in its selected SQLite
-or PostgreSQL database, while
-Cloudflare Workers store them in D1. Persistent tokens have independent Action rules, provider
+Node stores token records in SQLite or PostgreSQL, and Cloudflare Workers store them in D1. With both `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` configured, newly created console keys also have an encrypted copy for administrator access. Persistent tokens have independent Action rules, provider
 proxy grants, and optional per-connection permission grants. The Web Console defaults each
 configured connection to read-only and lets operators choose disabled, read-only, read-write without
 destructive Actions, or full access independently. A new token has no proxy access until its

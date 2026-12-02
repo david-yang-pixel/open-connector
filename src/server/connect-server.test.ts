@@ -2820,8 +2820,23 @@ describe("ConnectServer", () => {
     });
     expect(JSON.stringify(createdBody.record)).not.toContain(createdBody.token);
 
+    const revealPath = `/api/runtime-tokens/${createdBody.record.id}/secret`;
+    const admin = { authorization: "Bearer local-token" };
+    expect((await app.request(revealPath)).status).toBe(401);
+    expect((await app.request(revealPath, { headers: { authorization: `Bearer ${createdBody.token}` } })).status).toBe(
+      401,
+    );
+    const revealed = await app.request(revealPath, { headers: admin });
+    expect(revealed.headers.get("cache-control")).toBe("no-store");
+    await expect(revealed.json()).resolves.toEqual({ id: createdBody.record.id, token: createdBody.token });
+    const hashOnly = await runtimeTokens.createToken("Hash only");
+    const unavailable = await app.request(`/api/runtime-tokens/${hashOnly.record.id}/secret`, { headers: admin });
+    expect(unavailable.status).toBe(400);
+    await runtimeTokens.revokeToken(hashOnly.record.id);
+
     const listed = await app.request("/api/runtime-tokens", { headers: { authorization: "Bearer local-token" } });
     expect(listed.status).toBe(200);
+    expect(await listed.clone().text()).not.toContain(createdBody.token);
     await expect(listed.json()).resolves.toMatchObject([
       {
         id: createdBody.record.id,
@@ -2873,6 +2888,7 @@ describe("ConnectServer", () => {
     expect(revoked.status).toBe(200);
     await expect(revoked.json()).resolves.toEqual({ id: createdBody.record.id, revoked: true });
 
+    expect((await app.request(revealPath, { headers: admin })).status).toBe(404);
     const listedAfterRevoke = await app.request("/api/runtime-tokens", {
       headers: { authorization: "Bearer local-token" },
     });
@@ -5449,7 +5465,15 @@ class MemoryRuntimeTokenStore implements IRuntimeTokenStore {
     return this.tokens.size > 0;
   }
 
-  async add(record: RuntimeTokenRecord): Promise<void> {
+  readonly supportsTokenReveal = true;
+  private readonly values = new Map<string, string>();
+
+  async getTokenValue(id: string): Promise<string | undefined> {
+    return this.values.get(id);
+  }
+
+  async add(record: RuntimeTokenRecord, token?: string): Promise<void> {
+    if (token) this.values.set(record.id, token);
     this.tokens.set(record.id, record);
   }
 
@@ -5480,6 +5504,7 @@ class MemoryRuntimeTokenStore implements IRuntimeTokenStore {
   }
 
   async revoke(id: string): Promise<boolean> {
+    this.values.delete(id);
     return this.tokens.delete(id);
   }
 

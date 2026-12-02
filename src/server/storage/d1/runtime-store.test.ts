@@ -251,12 +251,17 @@ describe("D1RuntimeDatabase", () => {
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
     await expect(database.runtimeTokenStore.hasAny()).resolves.toBe(false);
 
-    const created = await tokens.createToken("Claude Desktop", {
-      allowedActions: ["github.*"],
-      blockedActions: ["github.delete_repository"],
-      allowedProxies: ["github"],
-      allowedConnections: ["example:work"],
-    });
+    const created = await tokens.createToken(
+      "Claude Desktop",
+      {
+        allowedActions: ["github.*"],
+        blockedActions: ["github.delete_repository"],
+        allowedProxies: ["github"],
+        allowedConnections: ["example:work"],
+      },
+      { storeToken: true },
+    );
+    await expect(tokens.revealToken(created.record.id)).resolves.toMatchObject({ status: "ok", token: created.token });
     expect(created.token).toMatch(/^oct_/);
     await expect(database.runtimeTokenStore.hasAny()).resolves.toBe(true);
     expect(created.record.tokenHash).not.toBe(created.token);

@@ -7,6 +7,7 @@ import type {
   ProviderDefinition,
   RuntimePolicyState,
   RuntimeTokenCreation,
+  RuntimeTokenSecret,
   RuntimeTokenSummary,
 } from "./model";
 import type { PolicyEditorDraft, PolicyEvaluation, PolicyResource } from "./policy";
@@ -21,6 +22,8 @@ import {
   CircleCheck,
   CircleX,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Pencil,
@@ -33,7 +36,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { apiDelete, apiPost, apiPut } from "./api";
+import { apiGet, apiDelete, apiPost, apiPut } from "./api";
 import { ConnectionToolPolicyDialog } from "./connection-tool-policy-dialog";
 import { connectionDiscoveredToolCount, formatDate } from "./model";
 import {
@@ -365,6 +368,11 @@ export function AccessPage(props: AccessPageProps): ReactNode {
                   <TableRow key={token.id}>
                     <TableCell>
                       <strong>{token.name}</strong>
+                      {token.hasStoredToken ? (
+                        <TokenSecretControl id={token.id} />
+                      ) : (
+                        <small className="block text-muted-foreground">{t("access.secretUnavailable")}</small>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge tone="success">{t("common.active")}</Badge>
@@ -518,6 +526,59 @@ function PolicyBaseline(props: { policy: RuntimePolicyState; providers: Provider
         </div>
       </div>
     </section>
+  );
+}
+
+function TokenSecretControl({ id }: { id: string }): ReactNode {
+  const t = useTranslate();
+  const [open, setOpen] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const { copy, copied } = useClipboard();
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    apiGet<RuntimeTokenSecret>(`/api/runtime-tokens/${encodeURIComponent(id)}/secret`, { cache: "no-store" }).then(
+      (result) => {
+        if (active) setSecret(result.token);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [open, id]);
+
+  function toggle(): void {
+    setSecret(null);
+    setFailed(false);
+    setOpen(!open);
+  }
+
+  return (
+    <div>
+      <Button type="button" variant="ghost" size="sm" aria-expanded={open} onClick={toggle}>
+        {open ? <EyeOff size={15} /> : <Eye size={15} />}
+        {t(open ? "providers.secretField.hide" : "providers.secretField.reveal")}
+      </Button>
+      {open &&
+        (secret ? (
+          <div className="whitespace-normal">
+            <code className="break-all select-all">{secret}</code>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copy(secret)}>
+              {copied ? <Check size={15} /> : <Copy size={15} />}
+              {t(copied ? "access.copiedToken" : "access.copyToken")}
+            </Button>
+          </div>
+        ) : (
+          <div role="status" className="whitespace-normal">
+            {t(failed ? "providers.secretField.revealFailed" : "providers.secretField.revealing")}
+          </div>
+        ))}
+    </div>
   );
 }
 
@@ -811,7 +872,9 @@ function CreateTokenDialog(props: CreateTokenDialogProps): ReactNode {
           <div>
             <DialogTitle>{mode === "created" ? t("access.newToken") : t("access.createToken")}</DialogTitle>
             <DialogDescription>
-              {mode === "created" ? t("access.tokenShownOnce") : t("access.createTokenDescription")}
+              {created
+                ? t(created.record.hasStoredToken ? "access.tokenSaved" : "access.tokenShownOnce")
+                : t("access.createTokenDescription")}
             </DialogDescription>
           </div>
           <Button variant="ghost" size="icon-sm" onClick={props.onClose} aria-label={t("access.closeCreateToken")}>
@@ -836,7 +899,6 @@ function CreateTokenDialog(props: CreateTokenDialogProps): ReactNode {
                 </div>
                 <pre>{created.token}</pre>
               </section>
-              <FormStatus message={t("access.tokenShownOnce")} />
               <div className="button-row">
                 <Button variant="outline" type="button" onClick={props.onClose}>
                   {t("common.close")}

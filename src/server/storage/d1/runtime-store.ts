@@ -45,6 +45,7 @@ import {
   readRuntimeTokenRow,
   readString,
   runtimeTokenColumns,
+  runtimeTokenSummaryColumns,
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { hashRuntimeToken } from "../runtime-token-service.ts";
@@ -150,7 +151,7 @@ export class D1RuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, secretCodec);
     this.oauthClientConfigStore = new D1OAuthClientConfigStore(database, secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, secretCodec);
-    this.runtimeTokenStore = new D1RuntimeTokenStore(database);
+    this.runtimeTokenStore = new D1RuntimeTokenStore(database, secretCodec);
     this.runtimePolicyStore = new D1RuntimePolicyStore(database);
     this.runLogStore = new D1RunLogStore(
       database,
@@ -256,19 +257,26 @@ export class D1OAuthClientConfigStore implements IOAuthClientConfigStore {
 
 export class D1RuntimeTokenStore implements IRuntimeTokenStore {
   private readonly database: D1DatabaseBinding;
+  private readonly secretCodec: ISecretCodec;
 
-  constructor(database: D1DatabaseBinding) {
+  constructor(database: D1DatabaseBinding, secretCodec: ISecretCodec = new PlainTextSecretCodec()) {
     this.database = database;
+    this.secretCodec = secretCodec;
   }
 
-  async add(record: RuntimeTokenRecord): Promise<void> {
+  get supportsTokenReveal(): boolean {
+    return this.secretCodec.encrypted;
+  }
+
+  async add(record: RuntimeTokenRecord, token?: string): Promise<void> {
+    const tokenValue = token === undefined || !this.supportsTokenReveal ? null : await this.secretCodec.encode(token);
     await this.database
       .prepare(
         `
         insert into runtime_tokens (
-          ${runtimeTokenColumns}
+          ${runtimeTokenColumns}, token_value
         )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       )
       .bind(
@@ -283,6 +291,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.connectionPermissions ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        tokenValue,
       )
       .run();
   }
@@ -291,7 +300,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
     const { results } = await this.database
       .prepare(
         `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         order by created_at desc, id desc
       `,
@@ -309,7 +318,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
     const row = await this.database
       .prepare(
         `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         where token_hash = ?
       `,
@@ -323,7 +332,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
     const row = await this.database
       .prepare(
         `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         where id = ?
       `,
@@ -333,6 +342,14 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
     return row ? readRuntimeTokenRow(row) : undefined;
   }
 
+  async getTokenValue(id: string): Promise<string | undefined> {
+    const row = await this.database
+      .prepare("select token_value from runtime_tokens where id = ?")
+      .bind(id)
+      .first<RuntimeRow>();
+    return row?.token_value == null ? undefined : await this.secretCodec.decode(readString(row, "token_value"));
+  }
+
   async updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined> {
     const row = await this.database
       .prepare(
@@ -340,7 +357,7 @@ export class D1RuntimeTokenStore implements IRuntimeTokenStore {
         update runtime_tokens
         set allowed_actions = ?, blocked_actions = ?, allowed_proxies = ?, allowed_connections = ?, allowed_triggers = ?, connection_permissions = ?
         where id = ?
-        returning ${runtimeTokenColumns}
+        returning ${runtimeTokenSummaryColumns}
       `,
       )
       .bind(

@@ -191,8 +191,7 @@ curl -s http://localhost:3000/api/actions \
 ```
 
 Use the admin token for `/api`, `/docs`, and the web console. Create persistent runtime tokens for
-`/v1` and `/mcp` from the web console Access tab or `POST /api/runtime-tokens`; only token hashes are
-stored in the selected runtime database. Persistent tokens have no provider proxy access unless their independent
+`/v1` and `/mcp` from the web console Access tab or `POST /api/runtime-tokens`. With admin authentication and encrypted storage configured, you can view new keys again on the Access tab. Persistent tokens have no provider proxy access unless their independent
 `allowedProxies` grant includes the provider service or `*`. `OOMOL_CONNECT_RUNTIME_TOKEN` remains
 available for bootstrap scripts.
 

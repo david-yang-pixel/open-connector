@@ -386,7 +386,8 @@ npm run runtime:data -- rotate-key --plain
 
 For PostgreSQL, set `OOMOL_CONNECT_DATABASE_URL` on the reset or rotate command. The schema must
 already be initialized with `npm run runtime:migrate`. Key rotation re-encodes stored credentials,
-OAuth client configuration, pending OAuth state, and completed idempotent Action response payloads.
+saved runtime token values, OAuth client configuration, pending OAuth state, and completed idempotent Action response payloads.
+Deployments with saved runtime token values must keep encryption enabled.
 Idempotency key hashes, request fingerprints, claim state, and timestamps remain unencrypted
 metadata. Pause all Node runtime instances before resetting data or rotating a PostgreSQL encryption
 key.
@@ -422,8 +423,8 @@ Authorization: Bearer replace-with-an-admin-token
 ```
 
 Create runtime tokens for `/v1` and `/mcp` callers from the web console Access tab or
-`POST /api/runtime-tokens`. The token is shown once when created; only a hash is stored in the
-selected runtime database.
+`POST /api/runtime-tokens`. A SHA-256 hash is used for runtime authentication, and the token value
+is saved in encrypted form when both `OOMOL_CONNECT_ADMIN_TOKEN` and `OOMOL_CONNECT_ENCRYPTION_KEY` are configured at creation. An authenticated administrator can then reveal it in the console or via `GET /api/runtime-tokens/:id/secret`. Older hash-only keys continue to work and cannot be recovered.
 Runtime clients should send `Authorization: Bearer oct_...`. Persistent tokens configure Action
 rules, provider proxy grants, and optional per-connection permission grants independently. In the
 Web Console, each configured connector or Custom MCP can be disabled, read-only, read-write without

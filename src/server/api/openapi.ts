@@ -542,6 +542,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
     "/api/oauth/authorizations": createOAuthAuthorizationPath(),
     "/api/runtime-tokens": createRuntimeTokensPath(),
     "/api/runtime-tokens/{id}": createRuntimeTokenPath(),
+    "/api/runtime-tokens/{id}/secret": createRuntimeTokenSecretPath(),
     "/api/oauth-clients": createOAuthClientsPath(),
     "/api/oauth-clients/{clientId}": createOAuthClientPath(),
     "/api/oauth-clients/{clientId}/rotate-secret": createOAuthClientRotatePath(),
@@ -1116,6 +1117,9 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
           {
             id: jsonSchema.string({ description: "Runtime token identifier." }),
             name: jsonSchema.string({ description: "User-facing token label." }),
+            hasStoredToken: jsonSchema.boolean({
+              description: "Whether the runtime token value is stored and can be revealed by an administrator.",
+            }),
             allowedActions: policyRuleArraySchema("Action allow rules applied to this stored runtime token."),
             blockedActions: policyRuleArraySchema("Action block rules applied to this stored runtime token."),
             allowedProxies: policyRuleArraySchema(
@@ -1137,6 +1141,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
             required: [
               "id",
               "name",
+              "hasStoredToken",
               "allowedActions",
               "blockedActions",
               "allowedProxies",
@@ -1424,7 +1429,7 @@ function createRuntimeTokensPath(): Record<string, unknown> {
     post: {
       tags: ["Access"],
       summary: "Create a runtime API token.",
-      description: `The plaintext token is returned once. Only a hash is stored locally. Policy request bodies must not exceed ${policyRequestMaxBytes} bytes.`,
+      description: `Returns the token and stores its hash. When admin authentication and encrypted storage are configured, an encrypted copy is saved for later administrator access. Policy request bodies must not exceed ${policyRequestMaxBytes} bytes.`,
       requestBody: {
         required: true,
         content: {
@@ -1490,6 +1495,42 @@ function createRuntimeTokenPath(): Record<string, unknown> {
             },
           ),
         ),
+        404: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+      },
+    },
+  };
+}
+
+function createRuntimeTokenSecretPath(): Record<string, unknown> {
+  return {
+    get: {
+      tags: ["Access"],
+      summary: "Reveal one stored runtime API token.",
+      description:
+        "Returns the plaintext runtime bearer token when OOMOL_CONNECT_ADMIN_TOKEN is configured and the token value was stored.",
+      parameters: [
+        {
+          name: "id",
+          in: "path",
+          required: true,
+          schema: jsonSchema.string({ description: "Runtime token identifier." }),
+        },
+      ],
+      responses: {
+        200: jsonResponse(
+          jsonSchema.object(
+            {
+              id: jsonSchema.string({ description: "Runtime token identifier." }),
+              token: jsonSchema.string({ description: "Plaintext runtime bearer token." }),
+            },
+            {
+              required: ["id", "token"],
+              description: "Revealed runtime token response.",
+            },
+          ),
+        ),
+        400: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
+        403: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
         404: jsonResponse({ $ref: "#/components/schemas/ErrorResponse" }),
       },
     },

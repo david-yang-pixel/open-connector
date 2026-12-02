@@ -174,6 +174,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0020_oauth_tables.sql" },
           { name: "0021_oauth_refresh_replay.sql" },
           { name: "0022_custom_mcp.sql" },
+          { name: "0023_runtime_token_value.sql" },
         ],
       });
 
@@ -243,6 +244,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0020_oauth_tables.sql" },
           { name: "0021_oauth_refresh_replay.sql" },
           { name: "0022_custom_mcp.sql" },
+          { name: "0023_runtime_token_value.sql" },
           { name: "9998_custom.sql" },
         ],
       });
@@ -701,7 +703,9 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
     const connection = await database.connectionStore.set("github", "default", githubCredential("github-token"));
-    const token = await new RuntimeTokenService(database.runtimeTokenStore).createToken("trigger-owner");
+    const token = await new RuntimeTokenService(database.runtimeTokenStore).createToken("trigger-owner", undefined, {
+      storeToken: true,
+    });
     const triggerRecord = {
       id: "rotation-trigger",
       mode: "webhook" as const,
@@ -761,6 +765,7 @@ describe("PostgresRuntimeDatabase with PGlite", () => {
     database = await PostgresRuntimeDatabase.open(testServer.url, {
       secretCodec: new AesGcmSecretCodec("new-key"),
     });
+    await expect(database.runtimeTokenStore.getTokenValue(token.record.id)).resolves.toBe(token.token);
     await expect(database.connectionStore.get("github", "default")).resolves.toMatchObject({
       credential: { apiKey: "github-token" },
     });

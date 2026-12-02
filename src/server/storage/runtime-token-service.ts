@@ -7,6 +7,7 @@ export interface RuntimeTokenRecord {
   id: string;
   name: string;
   tokenHash: string;
+  hasStoredToken?: boolean;
   allowedActions: string[];
   blockedActions: string[];
   allowedProxies: string[];
@@ -20,6 +21,7 @@ export interface RuntimeTokenRecord {
 export interface RuntimeTokenSummary {
   id: string;
   name: string;
+  hasStoredToken: boolean;
   allowedActions: string[];
   blockedActions: string[];
   allowedProxies: string[];
@@ -35,12 +37,24 @@ export interface RuntimeTokenCreation {
   record: RuntimeTokenRecord;
 }
 
+export interface CreateRuntimeTokenOptions {
+  /** Whether to store the token value so an administrator can reveal it later. Only management-issued tokens opt in. */
+  storeToken?: boolean;
+}
+
+export type RevealRuntimeTokenResult =
+  | { status: "ok"; id: string; token: string }
+  | { status: "not_found" }
+  | { status: "not_stored" };
+
 export interface IRuntimeTokenStore {
-  add(record: RuntimeTokenRecord): Promise<void>;
+  readonly supportsTokenReveal?: boolean;
+  add(record: RuntimeTokenRecord, token?: string): Promise<void>;
   hasAny(): Promise<boolean>;
   list(): Promise<RuntimeTokenRecord[]>;
   findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined>;
   findById(id: string): Promise<RuntimeTokenRecord | undefined>;
+  getTokenValue(id: string): Promise<string | undefined>;
   updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined>;
   revoke(id: string): Promise<boolean>;
   markUsed(id: string, usedAt: string): Promise<void>;
@@ -70,14 +84,17 @@ export class RuntimeTokenService {
       allowedConnections: [],
       connectionPermissions: [],
     },
+    options?: CreateRuntimeTokenOptions,
   ): Promise<RuntimeTokenCreation> {
     const token = `${tokenPrefix}${randomBytes(32).toString("base64url")}`;
+    const storeToken = options?.storeToken === true && this.store.supportsTokenReveal === true;
     const now = new Date().toISOString();
     const normalizedPolicy = normalizeTokenPolicy(policy);
     const record: RuntimeTokenRecord = {
       id: randomUUID(),
       name: name.trim(),
       tokenHash: hashRuntimeToken(token),
+      hasStoredToken: storeToken,
       allowedActions: normalizedPolicy.allowedActions,
       blockedActions: normalizedPolicy.blockedActions,
       allowedProxies: normalizedPolicy.allowedProxies,
@@ -86,12 +103,22 @@ export class RuntimeTokenService {
       allowedTriggers: normalizedPolicy.allowedTriggers ?? [],
       createdAt: now,
     };
-    await this.store.add(record);
+    await this.store.add(record, storeToken ? token : undefined);
     return { token, record };
   }
 
   async listTokens(): Promise<RuntimeTokenSummary[]> {
     return (await this.store.list()).map(summarizeRuntimeToken);
+  }
+
+  /** Return one stored runtime token value when an administrator asks to reveal it. */
+  async revealToken(id: string): Promise<RevealRuntimeTokenResult> {
+    const record = await this.store.findById(id);
+    if (!record) {
+      return { status: "not_found" };
+    }
+    const token = await this.store.getTokenValue(id);
+    return token ? { status: "ok", id: record.id, token } : { status: "not_stored" };
   }
 
   async revokeToken(id: string): Promise<boolean> {
@@ -203,6 +230,7 @@ export function summarizeRuntimeToken(record: RuntimeTokenRecord): RuntimeTokenS
   return {
     id: record.id,
     name: record.name,
+    hasStoredToken: record.hasStoredToken ?? false,
     allowedActions: record.allowedActions,
     blockedActions: record.blockedActions,
     allowedProxies: record.allowedProxies,

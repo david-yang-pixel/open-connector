@@ -855,6 +855,8 @@
     "revoked": "token を失効しました。",
     "revokeFailed": "token の失効に失敗しました。",
     "newToken": "新しい token",
+    "tokenSaved": "このキーは API キーのページで再表示できます。",
+    "secretUnavailable": "キーの値は保存されていません",
     "tokenShownOnce": "この token は一度だけ表示されます。この dialog を閉じる前にコピーしてください。",
     "copyToken": "Token をコピー",
     "copiedToken": "コピーしました",
