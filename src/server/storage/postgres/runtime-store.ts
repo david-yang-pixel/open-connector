@@ -49,6 +49,7 @@ import {
   readRuntimeTokenRow,
   readString,
   runtimeTokenColumns,
+  runtimeTokenSummaryColumns,
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
@@ -118,7 +119,7 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
     this.oauthClientConfigStore = new PostgresOAuthClientConfigStore(pool, this.secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
-    this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool);
+    this.runtimeTokenStore = new PostgresRuntimeTokenStore(pool, this.secretCodec);
     this.runtimePolicyStore = new PostgresRuntimePolicyStore(pool);
     this.runLogStore = new PostgresRunLogStore(pool, options.runLimit ?? DEFAULT_RUN_LIMIT);
     this.idempotencyStore = new PostgresIdempotencyStore(pool, this.secretCodec);
@@ -188,7 +189,7 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
     await runInTransaction(this.pool, async (client) => {
       await client.query("select pg_advisory_xact_lock(1326382671, 2)");
       await client.query(
-        "lock table connections, oauth_client_configs, oauth_states, connection_requests, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions, trigger_source_applications in access exclusive mode",
+        "lock table connections, oauth_client_configs, oauth_states, connection_requests, runtime_tokens, idempotency_records, managed_project, oauth_sources, saas_cleanup, instance_identity, trigger_subscriptions, trigger_source_applications in access exclusive mode",
       );
 
       const project = await client.query<RuntimeRow>("select value from managed_project where id = 1");
@@ -294,6 +295,21 @@ export class PostgresRuntimeDatabase implements RuntimeDatabase {
         ]);
       }
 
+      const tokenRows = await client.query<RuntimeRow>(
+        "select id, token_value from runtime_tokens where token_value is not null",
+      );
+      if (!nextSecretCodec.encrypted && tokenRows.rows.length)
+        throw new Error("Saved runtime tokens require encrypted storage.");
+      const tokens = await Promise.all(
+        tokenRows.rows.map(async (row) => ({
+          id: readString(row, "id"),
+          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "token_value"))),
+        })),
+      );
+      for (const token of tokens) {
+        await client.query("update runtime_tokens set token_value = $1 where id = $2", [token.value, token.id]);
+      }
+
       const marketplaceRows = await client.query<RuntimeRow>("select value from marketplace_config where id = 1");
       const marketplaceRow = marketplaceRows.rows[0];
       if (marketplaceRow) {
@@ -393,18 +409,25 @@ class PostgresOAuthClientConfigStore implements IOAuthClientConfigStore {
 
 class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
   private readonly pool: Pool;
+  private readonly secretCodec: ISecretCodec;
 
-  constructor(pool: Pool) {
+  constructor(pool: Pool, secretCodec: ISecretCodec = new PlainTextSecretCodec()) {
     this.pool = pool;
+    this.secretCodec = secretCodec;
   }
 
-  async add(record: RuntimeTokenRecord): Promise<void> {
+  get supportsTokenReveal(): boolean {
+    return this.secretCodec.encrypted;
+  }
+
+  async add(record: RuntimeTokenRecord, token?: string): Promise<void> {
+    const tokenValue = token === undefined || !this.supportsTokenReveal ? null : await this.secretCodec.encode(token);
     await this.pool.query(
       `
         insert into runtime_tokens (
-          ${runtimeTokenColumns}
+          ${runtimeTokenColumns}, token_value
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
       `,
       [
         record.id,
@@ -418,13 +441,14 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.connectionPermissions ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        tokenValue,
       ],
     );
   }
 
   async list(): Promise<RuntimeTokenRecord[]> {
     const result = await this.pool.query<RuntimeRow>(`
-      select ${runtimeTokenColumns}
+      select ${runtimeTokenSummaryColumns}
       from runtime_tokens
       order by created_at desc, id desc
     `);
@@ -439,7 +463,7 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
   async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
     const result = await this.pool.query<RuntimeRow>(
       `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         where token_hash = $1
       `,
@@ -452,7 +476,7 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
   async findById(id: string): Promise<RuntimeTokenRecord | undefined> {
     const result = await this.pool.query<RuntimeRow>(
       `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         where id = $1
       `,
@@ -462,13 +486,19 @@ class PostgresRuntimeTokenStore implements IRuntimeTokenStore {
     return row ? readRuntimeTokenRow(row) : undefined;
   }
 
+  async getTokenValue(id: string): Promise<string | undefined> {
+    const result = await this.pool.query<RuntimeRow>("select token_value from runtime_tokens where id = $1", [id]);
+    const row = result.rows[0];
+    return row?.token_value == null ? undefined : await this.secretCodec.decode(readString(row, "token_value"));
+  }
+
   async updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined> {
     const result = await this.pool.query<RuntimeRow>(
       `
         update runtime_tokens
         set allowed_actions = $1, blocked_actions = $2, allowed_proxies = $3, allowed_connections = $4, allowed_triggers = $5, connection_permissions = $6
         where id = $7
-        returning ${runtimeTokenColumns}
+        returning ${runtimeTokenSummaryColumns}
       `,
       [
         JSON.stringify(policy.allowedActions),

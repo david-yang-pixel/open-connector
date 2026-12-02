@@ -855,6 +855,8 @@
     "revoked": "Token revoked.",
     "revokeFailed": "Failed to revoke token.",
     "newToken": "New token",
+    "tokenSaved": "You can view this key again on the API Keys page.",
+    "secretUnavailable": "Value not saved",
     "tokenShownOnce": "This token is shown once. Copy it before closing this dialog.",
     "copyToken": "Copy Token",
     "copiedToken": "Copied",

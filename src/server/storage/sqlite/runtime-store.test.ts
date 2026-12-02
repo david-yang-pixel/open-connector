@@ -95,6 +95,7 @@ describe("SqliteRuntimeDatabase", () => {
       "0020_oauth_tables.sql",
       "0021_oauth_refresh_replay.sql",
       "0022_custom_mcp.sql",
+      "0023_runtime_token_value.sql",
     ];
     expect(entries.filter((entry) => entry.message === "sqlite migration started")).toEqual(
       migrations.map((migration) => ({ fields: { migration }, message: "sqlite migration started" })),
@@ -809,12 +810,17 @@ describe("SqliteRuntimeDatabase", () => {
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
     await expect(database.runtimeTokenStore.hasAny()).resolves.toBe(false);
 
-    const created = await tokens.createToken("Claude Desktop", {
-      allowedActions: ["github.*"],
-      blockedActions: ["github.delete_repository"],
-      allowedProxies: ["github"],
-      allowedConnections: ["example:work"],
-    });
+    const created = await tokens.createToken(
+      "Claude Desktop",
+      {
+        allowedActions: ["github.*"],
+        blockedActions: ["github.delete_repository"],
+        allowedProxies: ["github"],
+        allowedConnections: ["example:work"],
+      },
+      { storeToken: true },
+    );
+    await expect(tokens.revealToken(created.record.id)).resolves.toEqual({ status: "not_stored" });
     expect(created.token).toMatch(/^oct_/);
     await expect(database.runtimeTokenStore.hasAny()).resolves.toBe(true);
     expect(created.record.name).toBe("Claude Desktop");
@@ -1034,7 +1040,8 @@ describe("SqliteRuntimeDatabase", () => {
       secretCodec: new AesGcmSecretCodec("old-key"),
     });
     const tokens = new RuntimeTokenService(database.runtimeTokenStore);
-    const token = await tokens.createToken("Claude Desktop");
+    const token = await tokens.createToken("Claude Desktop", undefined, { storeToken: true });
+    await expectDatabaseDirectoryNotToContain(databasePath, token.token);
     const connection = await database.connectionStore.set("github", "default", {
       authType: "api_key",
       apiKey: "github-token",
@@ -1112,6 +1119,7 @@ describe("SqliteRuntimeDatabase", () => {
     const withNewKey = new SqliteRuntimeDatabase(databasePath, {
       secretCodec: new AesGcmSecretCodec("new-key"),
     });
+    await expect(withNewKey.runtimeTokenStore.getTokenValue(token.record.id)).resolves.toBe(token.token);
     await expect(withNewKey.connectionStore.get("github", "default")).resolves.toMatchObject({
       credential: {
         authType: "api_key",

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { DatabaseSync } from "node:sqlite";
-import { readRuntimeTokenRow, runtimeTokenColumns } from "../src/server/storage/runtime-sql.ts";
+import { readRuntimeTokenRow, runtimeTokenSummaryColumns } from "../src/server/storage/runtime-sql.ts";
 import { SqliteRuntimeDatabase, SqliteRuntimeTokenStore } from "../src/server/storage/sqlite/runtime-store.ts";
 
 /** The two store methods before statement reuse, with the same decoding and async boundary. */
@@ -20,7 +20,7 @@ class PreparePerCallTokenStore extends SqliteRuntimeTokenStore {
 
   override async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
     const row = this.connection
-      .prepare(`select ${runtimeTokenColumns} from runtime_tokens where token_hash = ?`)
+      .prepare(`select ${runtimeTokenSummaryColumns} from runtime_tokens where token_hash = ?`)
       .get(tokenHash);
     return row ? readRuntimeTokenRow(row) : undefined;
   }

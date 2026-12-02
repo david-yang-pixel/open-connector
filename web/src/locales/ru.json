@@ -855,6 +855,8 @@
     "revoked": "Token отозван.",
     "revokeFailed": "Не удалось отозвать token.",
     "newToken": "Новый token",
+    "tokenSaved": "Этот ключ можно снова посмотреть на странице API-ключей.",
+    "secretUnavailable": "Значение не сохранено",
     "tokenShownOnce": "Этот token показывается один раз. Скопируйте его перед закрытием окна.",
     "copyToken": "Копировать Token",
     "copiedToken": "Скопировано",

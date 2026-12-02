@@ -14,6 +14,9 @@ export type RuntimeRow = Record<string, unknown>;
 export const runtimeTokenColumns =
   "id, name, token_hash, allowed_actions, blocked_actions, allowed_proxies, allowed_connections, allowed_triggers, connection_permissions, created_at, last_used_at";
 
+export const runtimeTokenSummaryColumns: string =
+  runtimeTokenColumns + ", (token_value is not null) as has_stored_token";
+
 /** Read a column the query selected as a string, rejecting anything the schema cannot produce. */
 export function readString(row: RuntimeRow, key: string): string {
   const value = row[key];
@@ -46,6 +49,7 @@ export function readRuntimeTokenRow(row: RuntimeRow): RuntimeTokenRecord {
     id: readString(row, "id"),
     name: readString(row, "name"),
     tokenHash: readString(row, "token_hash"),
+    hasStoredToken: Boolean(row.has_stored_token),
     allowedActions: parseJson(readString(row, "allowed_actions")),
     blockedActions: parseJson(readString(row, "blocked_actions")),
     allowedProxies: parseJson(readString(row, "allowed_proxies")),

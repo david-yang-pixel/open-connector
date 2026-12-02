@@ -177,6 +177,7 @@ export interface OAuthConfig {
 export interface RuntimeTokenSummary {
   id: string;
   name: string;
+  hasStoredToken?: boolean;
   allowedActions: string[];
   blockedActions: string[];
   allowedProxies: string[];
@@ -185,6 +186,11 @@ export interface RuntimeTokenSummary {
   connectionPermissions?: ConnectionPermissionGrant[];
   createdAt: string;
   lastUsedAt?: string;
+}
+
+export interface RuntimeTokenSecret {
+  id: string;
+  token: string;
 }
 
 export type ConnectionAccessLevel = "read" | "write" | "full";

@@ -344,6 +344,8 @@ export class ConnectServer {
         runtimePolicyStore: this.options.runtimePolicyStore,
         deploymentPolicyRules: this.actionPolicy.rules,
         getPolicySnapshot: this.getPolicySnapshot,
+        adminAuthConfigured: Boolean(optionalString(auth.adminToken)),
+        logger: this.options.logger,
       }),
     );
 

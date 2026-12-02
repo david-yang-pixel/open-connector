@@ -56,7 +56,7 @@ OAuth client 配置完成后，Gmail provider 页面会显示 **Connect Gmail**�
 
 ## 3. 创建 Runtime Token
 
-从你自己的代码调用 runtime 前，先在本地控制台创建 runtime token。打开 Access 页面，点击 **Create Token**，给 client 命名，然后复制只显示一次的 token。
+从你自己的代码调用 runtime 前，先在本地控制台创建 runtime token。打开 Access 页面，点击 **Create Token**，给 client 命名，然后复制新创建的 token。
 
 ![创建 runtime token 弹窗](../assets/create-runtime-token.png)
 

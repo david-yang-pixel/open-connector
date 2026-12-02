@@ -49,6 +49,7 @@ import {
   readRuntimeTokenRow,
   readString,
   runtimeTokenColumns,
+  runtimeTokenSummaryColumns,
 } from "../runtime-sql.ts";
 import { DEFAULT_RUN_LIMIT } from "../runtime-store.ts";
 import { SaasProjectStore } from "../saas-project-store.ts";
@@ -139,7 +140,7 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
     this.saasProjectStore = new SaasProjectStore(transaction, this.secretCodec);
     this.oauthClientConfigStore = new SqliteOAuthClientConfigStore(this.database, this.secretCodec);
     this.oauthStateStore = new SqlOAuthStateStore(transaction, this.secretCodec);
-    this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database);
+    this.runtimeTokenStore = new SqliteRuntimeTokenStore(this.database, this.secretCodec);
     this.runtimePolicyStore = new SqliteRuntimePolicyStore(this.database);
     this.runLogStore = new SqliteRunLogStore(this.database, options.runLimit ?? DEFAULT_RUN_LIMIT);
     this.idempotencyStore = new SqliteIdempotencyStore(this.database, this.secretCodec);
@@ -222,6 +223,17 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
         this.secretCodec,
         nextSecretCodec,
       );
+      const tokenRows = this.database
+        .prepare("select id, token_value from runtime_tokens where token_value is not null")
+        .all();
+      if (!nextSecretCodec.encrypted && tokenRows.length)
+        throw new Error("Saved runtime tokens require encrypted storage.");
+      const runtimeTokenSecrets = await Promise.all(
+        tokenRows.map(async (row) => ({
+          id: readString(row, "id"),
+          value: await nextSecretCodec.encode(await this.secretCodec.decode(readString(row, "token_value"))),
+        })),
+      );
       const marketplaceConfig = await this.marketplaceStore.getConfig();
       const rotatedMarketplaceConfig = marketplaceConfig
         ? {
@@ -252,6 +264,10 @@ export class SqliteRuntimeDatabase implements RuntimeDatabase {
           .prepare("update connection_requests set value = ? where id = ? and value is not null")
           .run(request.value, request.id);
       writeRotatedIdempotencySecrets(this.database, idempotencyResponses);
+      for (const record of runtimeTokenSecrets)
+        this.database
+          .prepare("update runtime_tokens set token_value = ? where id = ? and token_value is not null")
+          .run(record.value, record.id);
       if (rotatedMarketplaceConfig) {
         this.database
           .prepare("update marketplace_config set value = ? where id = 1")
@@ -383,22 +399,29 @@ export class SqliteOAuthClientConfigStore implements IOAuthClientConfigStore {
 
 export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
   private readonly database: DatabaseSync;
+  private readonly secretCodec: ISecretCodec;
   private hasAnyStatement?: StatementSync;
   private findByHashStatement?: StatementSync;
   private markUsedStatement?: StatementSync;
 
-  constructor(database: DatabaseSync) {
+  constructor(database: DatabaseSync, secretCodec: ISecretCodec = new PlainTextSecretCodec()) {
     this.database = database;
+    this.secretCodec = secretCodec;
   }
 
-  async add(record: RuntimeTokenRecord): Promise<void> {
+  get supportsTokenReveal(): boolean {
+    return this.secretCodec.encrypted;
+  }
+
+  async add(record: RuntimeTokenRecord, token?: string): Promise<void> {
+    const tokenValue = token === undefined || !this.supportsTokenReveal ? null : await this.secretCodec.encode(token);
     this.database
       .prepare(
         `
         insert into runtime_tokens (
-          ${runtimeTokenColumns}
+          ${runtimeTokenColumns}, token_value
         )
-        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       )
       .run(
@@ -413,6 +436,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
         JSON.stringify(record.connectionPermissions ?? []),
         record.createdAt,
         record.lastUsedAt ?? null,
+        tokenValue,
       );
   }
 
@@ -420,7 +444,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
     return this.database
       .prepare(
         `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         order by created_at desc, id desc
       `,
@@ -437,7 +461,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
   async findByHash(tokenHash: string): Promise<RuntimeTokenRecord | undefined> {
     // Custom migration sources may omit this table until the store is actually used.
     this.findByHashStatement ??= this.database.prepare(`
-      select ${runtimeTokenColumns}
+      select ${runtimeTokenSummaryColumns}
       from runtime_tokens
       where token_hash = ?
     `);
@@ -449,13 +473,18 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
     const row = this.database
       .prepare(
         `
-        select ${runtimeTokenColumns}
+        select ${runtimeTokenSummaryColumns}
         from runtime_tokens
         where id = ?
       `,
       )
       .get(id);
     return row ? readRuntimeTokenRow(row) : undefined;
+  }
+
+  async getTokenValue(id: string): Promise<string | undefined> {
+    const row = this.database.prepare("select token_value from runtime_tokens where id = ?").get(id);
+    return row?.token_value == null ? undefined : await this.secretCodec.decode(readString(row, "token_value"));
   }
 
   async updatePolicy(id: string, policy: TokenPolicy): Promise<RuntimeTokenRecord | undefined> {
@@ -465,7 +494,7 @@ export class SqliteRuntimeTokenStore implements IRuntimeTokenStore {
         update runtime_tokens
         set allowed_actions = ?, blocked_actions = ?, allowed_proxies = ?, allowed_connections = ?, allowed_triggers = ?, connection_permissions = ?
         where id = ?
-        returning ${runtimeTokenColumns}
+        returning ${runtimeTokenSummaryColumns}
       `,
       )
       .get(

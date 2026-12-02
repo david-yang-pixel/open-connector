@@ -855,6 +855,8 @@
     "revoked": "權杖已撤銷。",
     "revokeFailed": "無法撤銷權杖。",
     "newToken": "新權杖",
+    "tokenSaved": "之後可在 API Key 頁面檢視此金鑰。",
+    "secretUnavailable": "未儲存金鑰原文",
     "tokenShownOnce": "此權杖僅顯示一次。關閉此對話方塊前請先複製。",
     "copyToken": "複製權杖",
     "copiedToken": "已複製",

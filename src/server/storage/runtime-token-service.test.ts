@@ -12,6 +12,7 @@ describe("RuntimeTokenService", () => {
       hasAny: vi.fn(async () => false),
       findByHash: vi.fn(),
       findById: vi.fn(),
+      getTokenValue: vi.fn(),
       updatePolicy: vi.fn(),
       revoke: vi.fn(async () => false),
       markUsed: vi.fn(),
@@ -42,6 +43,7 @@ describe("RuntimeTokenService", () => {
       hasAny: vi.fn(async () => true),
       findByHash: vi.fn(async () => record),
       findById: vi.fn(),
+      getTokenValue: vi.fn(),
       updatePolicy: vi.fn(),
       revoke: vi.fn(async () => false),
       markUsed: vi.fn(),
@@ -80,6 +82,7 @@ describe("RuntimeTokenService", () => {
       hasAny: vi.fn(async () => true),
       findByHash: vi.fn(async () => record),
       findById: vi.fn(),
+      getTokenValue: vi.fn(),
       updatePolicy: vi.fn(),
       revoke: vi.fn(async () => false),
       markUsed: vi.fn(async () => {
@@ -262,6 +265,7 @@ describe("RuntimeTokenService", () => {
       }),
       hasAny: vi.fn(async () => true),
       findById: vi.fn(),
+      getTokenValue: vi.fn(),
       findByHash: vi.fn(),
       updatePolicy: vi.fn(),
       revoke: vi.fn(async () => false),
@@ -284,7 +288,15 @@ class MemoryRuntimeTokenStore implements IRuntimeTokenStore {
     return this.tokens.size > 0;
   }
 
-  async add(record: RuntimeTokenRecord): Promise<void> {
+  readonly supportsTokenReveal = true;
+  private readonly values = new Map<string, string>();
+
+  async getTokenValue(id: string): Promise<string | undefined> {
+    return this.values.get(id);
+  }
+
+  async add(record: RuntimeTokenRecord, token?: string): Promise<void> {
+    if (token) this.values.set(record.id, token);
     this.tokens.set(record.id, record);
   }
 
@@ -315,6 +327,7 @@ class MemoryRuntimeTokenStore implements IRuntimeTokenStore {
   }
 
   async revoke(id: string): Promise<boolean> {
+    this.values.delete(id);
     return this.tokens.delete(id);
   }
 

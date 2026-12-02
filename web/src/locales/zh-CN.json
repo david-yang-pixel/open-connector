@@ -855,6 +855,8 @@
     "revoked": "Token 已吊销。",
     "revokeFailed": "吊销 token 失败。",
     "newToken": "新 token",
+    "tokenSaved": "以后可在 API Key 页面查看此密钥。",
+    "secretUnavailable": "未保存密钥原文",
     "tokenShownOnce": "这个 token 只会显示一次。关闭弹窗前请先复制。",
     "copyToken": "复制 Token",
     "copiedToken": "已复制",
