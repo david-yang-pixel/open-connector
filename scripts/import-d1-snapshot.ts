@@ -28,6 +28,7 @@ const secretColumns: Record<string, readonly string[]> = {
   connections: ["value"],
   oauth_client_configs: ["value"],
   oauth_states: ["value"],
+  runtime_tokens: ["token_value"],
   idempotency_records: ["response_value"],
   connection_requests: ["value"],
 };
