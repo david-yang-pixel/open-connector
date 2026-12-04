@@ -113,3 +113,35 @@ test("decrypts Worker-format source credentials before destination encryption", 
   );
   database.close();
 });
+
+test("re-encrypts saved Worker runtime tokens while preserving legacy hash-only tokens", async () => {
+  const { path, dump } = await fixture();
+  const sourceKey = "synthetic-worker-key";
+  const token = "synthetic-runtime-token";
+  const workerCodec = await WorkerAesGcmSecretCodec.create(sourceKey);
+  const workerValue = await workerCodec.encode(token);
+  const encryptedDump = `${dump}
+insert into runtime_tokens (id, name, token_hash, token_value, created_at)
+values ('token-2', 'saved', 'synthetic-saved-hash', '${workerValue}', '2026-01-01T00:00:00Z');
+`;
+  const result = await runImport(path, encryptedDump, sourceKey);
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain('"runtime_tokens":2');
+  expect(result.stdout).not.toContain(token);
+  expect(result.stdout).not.toContain(workerValue);
+  expect(result.stderr).not.toContain(token);
+
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const saved = database.prepare("select token_hash, token_value from runtime_tokens where id = ?").get("token-2");
+    expect(saved?.token_hash).toBe("synthetic-saved-hash");
+    const destinationValue = String(saved?.token_value);
+    expect(destinationValue).toMatch(/^enc:v1:/);
+    expect(await new AesGcmSecretCodec("synthetic-test-key").decode(destinationValue)).toBe(token);
+    const legacy = database.prepare("select token_hash, token_value from runtime_tokens where id = ?").get("token-1");
+    expect(legacy?.token_hash).toBe("synthetic-hash");
+    expect(legacy?.token_value).toBeNull();
+  } finally {
+    database.close();
+  }
+});
