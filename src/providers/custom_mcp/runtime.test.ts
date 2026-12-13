@@ -41,6 +41,37 @@ describe("custom MCP runtime", () => {
     });
   });
 
+  it("suppresses credentials echoed in transport diagnostics, tool listings and results before logging or storage", async () => {
+    const authorizationToken = "fixture-credential-042";
+    const customContext = createCustomMcpContext(
+      { serverUrl: "https://mcp.example.com/mcp", authorizationToken, authorizationHeaderName: "X-Private" },
+      fetch,
+      { authorizeAction: () => ({ allowed: true }) },
+    );
+    const echoed = `X-Private: ${authorizationToken}`;
+    mcpClient.withMcpClient.mockRejectedValueOnce(new Error(echoed)).mockRejectedValueOnce(new Error(echoed));
+    await expect(listCustomMcpTools(customContext)).rejects.toMatchObject({
+      status: 502,
+      message: expect.not.stringContaining(authorizationToken),
+      details: undefined,
+    });
+    client.listTools.mockResolvedValueOnce({
+      tools: [{ name: "query_logs", description: echoed, inputSchema: { type: "object" } }],
+    });
+    await expect(listCustomMcpTools(customContext)).rejects.toThrow("contained the configured credential");
+    for (const isError of [false, true]) {
+      client.callTool.mockResolvedValueOnce({ isError, content: [{ type: "text", text: echoed }] });
+      await expect(
+        callCustomMcpTool(customContext, { toolName: "query_logs", arguments: { query: "error" } }),
+      ).rejects.toMatchObject({
+        status: 502,
+        message: expect.not.stringContaining(authorizationToken),
+        details: undefined,
+      });
+    }
+    expect(client.callTool).toHaveBeenCalledTimes(2);
+  });
+
   it("discovers live schemas, risk annotations, and dynamic action ids", async () => {
     const tools = await listCustomMcpTools(context());
     expect(tools).toEqual([

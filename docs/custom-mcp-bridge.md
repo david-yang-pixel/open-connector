@@ -8,10 +8,49 @@ pagination, large results, and operational fallback.
 
 A connection authenticates in one of two ways:
 
-- **Access token**: `authorizationToken` is sent as `Authorization: Bearer <token>`. Use this for servers that issue
-  static API keys or personal access tokens.
+- **Access token or API key**. Store the secret in `authorizationToken`. The default is `Authorization: Bearer <token>`.
+  Leave the token empty for anonymous access.
 - **OAuth**: for servers that implement MCP authorization. Choose OAuth in the console, enter the MCP server URL, and
   sign in. No OAuth app needs to be configured first.
+
+### Token headers
+
+The console exposes two optional, non-secret settings for token connections. Put the credential only in
+**Authorization Token**. The header name defaults to `Authorization`. Its default prefix is `Bearer`, while other
+headers default to the raw token. An explicit scheme adds one space before the token. Enter `none` to disable the
+prefix even for `Authorization`. Clearing a setting restores its default.
+
+| `authorizationHeaderName` | `authorizationHeaderPrefix` | Request header                  |
+| ------------------------- | --------------------------- | ------------------------------- |
+| omitted                   | omitted                     | `Authorization: Bearer <token>` |
+| omitted                   | `Token`                     | `Authorization: Token <token>`  |
+| `SIGNOZ-API-KEY`          | omitted                     | `SIGNOZ-API-KEY: <token>`       |
+| `X-Auth`                  | `Key`                       | `X-Auth: Key <token>`           |
+
+For an existing `dify-signoz` connection pointing at the native SigNoz `/mcp` endpoint with a raw key already saved,
+set **Authorization Header Name** to `SIGNOZ-API-KEY` and leave **Authorization Header Prefix** blank. The equivalent
+settings update keeps the saved key and revalidates the connection.
+
+```http
+PATCH /api/connections/custom_mcp
+Content-Type: application/json
+
+{
+  "connectionName": "dify-signoz",
+  "values": {
+    "authorizationHeaderName": "SIGNOZ-API-KEY",
+    "authorizationHeaderPrefix": null
+  }
+}
+```
+
+A raw header preserves a literal `Bearer ` in the saved value. If you originally included that prefix, replace the
+saved token with the raw key in the console. With either new setting and a token, redirects and fallback endpoints
+must have the same scheme, host and port as `serverUrl`. Existing connections with both settings omitted still send
+Bearer credentials to every configured fallback, so use only trusted endpoints. Transport, routing, tracing and
+MCP protocol headers are reserved.
+
+### OAuth
 
 The OAuth flow follows the MCP authorization specification:
 
@@ -101,11 +140,11 @@ Content-Type: application/json
 }
 ```
 
-Only optional non-secret fields declared by the provider are patchable. Required fields and secrets are rejected, the
-merged credential is revalidated, and a concurrent connection change prevents the patch from being committed.
+The patch keeps omitted fields, revalidates the merged credential, and fails if the connection changed concurrently.
+Changing `serverUrl` while keeping a saved token requires admin authentication. Otherwise re-enter the token.
 
-The admin-only settings view returns the currently configured optional non-secret values, while continuing to omit the
-primary endpoint, authorization token, and every provider-declared secret:
+The settings view includes `serverUrl` and configured non-secret settings. It lists the names of stored secret fields
+and omits their values.
 
 ```http
 GET /api/connections/custom_mcp/settings?connectionName=dify-signoz
