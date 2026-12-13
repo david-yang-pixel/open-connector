@@ -155,6 +155,28 @@ describe("custom MCP authorization headers", () => {
     expect(fetcher.mock.calls[0]![1]?.redirect).toBe("manual");
   });
 
+  it("follows relative same-origin redirects with the original MCP POST and credential", async () => {
+    const fetcher = mockMcpServer();
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "/mcp/" } }));
+    await credentialValidators.customCredential!({ values: signoz }, { fetcher });
+    const [url, init] = fetcher.mock.calls[1]!;
+    expect(String(url)).toBe(serverUrl + "/");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(fetcher.mock.calls[0]![1]?.body);
+    expect(new Headers(init?.headers).get("signoz-api-key")).toBe(authorizationToken);
+  });
+
+  it("checks the origin again after a same-origin redirect and bounds redirect loops", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.redirect(serverUrl, 307));
+    fetcher.mockResolvedValueOnce(Response.redirect(serverUrl + "/", 308));
+    fetcher.mockResolvedValueOnce(Response.redirect("https://other.example.com/mcp", 307));
+    const context = createCustomMcpContext(signoz, fetcher);
+    await expect(context.fetcher(serverUrl)).rejects.toThrow("same-origin");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await expect(context.fetcher(serverUrl)).rejects.toThrow("too many times");
+    expect(fetcher.mock.calls.every(([url]) => new URL(String(url)).origin === new URL(serverUrl).origin)).toBe(true);
+  });
+
   it("never follows a credential-bearing redirect to another origin on HTTP or SSE", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.redirect("https://other.example.com/mcp", 307));
     await expect(credentialValidators.customCredential!({ values: signoz }, { fetcher })).rejects.toThrow();

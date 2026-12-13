@@ -14,7 +14,12 @@ import { createHash } from "node:crypto";
 import { optionalInteger, optionalRecord, optionalString, requiredString } from "../../core/cast.ts";
 import { assertPublicHttpUrl, isPrivateNetworkAccessAllowed } from "../../core/request.ts";
 import { withMcpClient } from "../mcp-client.ts";
-import { providerInputError, providerUserAgent, ProviderRequestError } from "../provider-runtime.ts";
+import {
+  createProviderFetch,
+  providerInputError,
+  providerUserAgent,
+  ProviderRequestError,
+} from "../provider-runtime.ts";
 import { assertNoCustomMcpTokenEcho, containsCustomMcpToken, readCustomMcpAuthorization } from "./authorization.ts";
 import {
   callPaginatedCustomMcpTool,
@@ -93,7 +98,13 @@ export function createCustomMcpContext(
     endpoint,
     fallbackEndpoints,
     authorization,
-    fetcher: authorization?.custom ? sameOriginMcpFetch(fetcher, endpoint.origin) : fetcher,
+    fetcher: authorization?.custom
+      ? createProviderFetch({
+          fetch: fetcher,
+          allowPrivateNetwork: isPrivateNetworkAccessAllowed,
+          requiredOrigin: endpoint.origin,
+        })
+      : fetcher,
     signal: host.signal,
     transitFiles: host.transitFiles,
     authorizeAction: host.authorizeAction,
@@ -400,16 +411,6 @@ export function normalizeCustomMcpEndpoint(value: unknown): URL {
   }
   url.hash = "";
   return url;
-}
-
-// The SDK can issue separate SSE requests and follow redirects itself. Check every SDK target and
-// keep the underlying guarded fetch from following redirects outside this check.
-function sameOriginMcpFetch(fetcher: typeof fetch, origin: string): typeof fetch {
-  return async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin !== origin) throw providerInputError("Custom MCP authentication requires same-origin requests.");
-    return fetcher(input, { ...init, redirect: "manual" });
-  };
 }
 
 async function withCustomMcpClient<T>(context: CustomMcpContext, run: (client: Client) => Promise<T>): Promise<T> {
