@@ -16,7 +16,7 @@ export const provider: ProviderDefinition = {
   service: "custom_mcp",
   displayName: "Custom Remote MCP",
   description:
-    "Connect and operate any custom remote MCP server through its streamable HTTP or SSE endpoint, with a bearer token or MCP OAuth sign-in.",
+    "Connect and operate any custom remote MCP server through its streamable HTTP or SSE endpoint, with an optional token, API key, or MCP OAuth sign-in.",
   categories: ["Developer Tools", "Infrastructure"],
   authTypes: ["custom_credential", "oauth2"],
   auth: [
@@ -31,7 +31,27 @@ export const provider: ProviderDefinition = {
           required: false,
           secret: true,
           placeholder: "Optional Bearer token or API key",
-          description: "Sent in the Authorization header as Bearer <token> if provided.",
+          description: "Sent as Authorization: Bearer <token> by default. Enter only the raw key for API key headers.",
+        },
+        {
+          key: "authorizationHeaderName",
+          label: "Authorization Header Name",
+          inputType: "text",
+          required: false,
+          secret: false,
+          placeholder: "Authorization",
+          description:
+            "For a raw API key, enter the server's header name (e.g. SIGNOZ-API-KEY). Keep the key in Authorization Token.",
+        },
+        {
+          key: "authorizationHeaderPrefix",
+          label: "Authorization Header Prefix",
+          inputType: "text",
+          required: false,
+          secret: false,
+          placeholder: "Bearer, Token, or none",
+          description:
+            "Defaults to Bearer for Authorization and no prefix for other headers. A scheme adds one space before the token. Use none to send the raw value.",
         },
         {
           key: "requestTimeoutMs",
@@ -76,7 +96,8 @@ export const provider: ProviderDefinition = {
           required: false,
           secret: false,
           placeholder: '["https://secondary.example.com/mcp"]',
-          description: "Optional ordered JSON array of alternate MCP endpoints used when connection setup fails.",
+          description:
+            "Ordered JSON array of alternate MCP endpoints. With a custom token header or prefix, use the same origin as the primary URL.",
         },
         {
           key: "paginationRules",

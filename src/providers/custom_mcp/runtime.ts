@@ -4,6 +4,7 @@ import type {
   CredentialValidationResult,
   TransitFileWriter,
 } from "../../core/types.ts";
+import type { CustomMcpAuthorization } from "./authorization.ts";
 import type { CustomMcpPaginationRules, CustomMcpPaginationRule } from "./pagination.ts";
 import type { CustomMcpToolDescriptor } from "./tool-contract.ts";
 import type { CallToolResult, Client, Tool } from "@modelcontextprotocol/client";
@@ -13,7 +14,13 @@ import { createHash } from "node:crypto";
 import { optionalInteger, optionalRecord, optionalString, requiredString } from "../../core/cast.ts";
 import { assertPublicHttpUrl, isPrivateNetworkAccessAllowed } from "../../core/request.ts";
 import { withMcpClient } from "../mcp-client.ts";
-import { providerInputError, providerUserAgent, ProviderRequestError } from "../provider-runtime.ts";
+import {
+  createProviderFetch,
+  providerInputError,
+  providerUserAgent,
+  ProviderRequestError,
+} from "../provider-runtime.ts";
+import { assertNoCustomMcpTokenEcho, containsCustomMcpToken, readCustomMcpAuthorization } from "./authorization.ts";
 import {
   callPaginatedCustomMcpTool,
   prepareCustomMcpPaginationArguments,
@@ -57,7 +64,7 @@ interface CustomMcpHostContext {
 export interface CustomMcpContext {
   endpoint: URL;
   fallbackEndpoints: URL[];
-  authorizationToken?: string;
+  authorization?: CustomMcpAuthorization;
   fetcher: typeof fetch;
   signal?: AbortSignal;
   transitFiles?: TransitFileWriter;
@@ -80,11 +87,24 @@ export function createCustomMcpContext(
   host: CustomMcpHostContext = {},
 ): CustomMcpContext {
   const endpoint = normalizeCustomMcpEndpoint(values.serverUrl);
+  const fallbackEndpoints = readFallbackEndpoints(values.fallbackServerUrls, endpoint);
+  const authorization = readCustomMcpAuthorization(values);
+  if (authorization?.custom && fallbackEndpoints.some((fallback) => fallback.origin !== endpoint.origin)) {
+    throw providerInputError(
+      "fallbackServerUrls must share the serverUrl origin when using a custom authentication header or prefix.",
+    );
+  }
   return {
     endpoint,
-    fallbackEndpoints: readFallbackEndpoints(values.fallbackServerUrls, endpoint),
-    authorizationToken: optionalString(values.authorizationToken),
-    fetcher,
+    fallbackEndpoints,
+    authorization,
+    fetcher: authorization?.custom
+      ? createProviderFetch({
+          fetch: fetcher,
+          allowPrivateNetwork: isPrivateNetworkAccessAllowed,
+          requiredOrigin: endpoint.origin,
+        })
+      : fetcher,
     signal: host.signal,
     transitFiles: host.transitFiles,
     authorizeAction: host.authorizeAction,
@@ -200,6 +220,7 @@ export async function callCustomMcpTool(
         { name: toolName, arguments: arguments_ },
         { timeout, signal: context.signal },
       );
+      assertNoCustomMcpTokenEcho(result, context.authorization);
       if (!("toolResult" in result)) {
         assertCustomMcpToolSucceeded(result, toolName);
         if (descriptor.operationType !== "read") {
@@ -359,6 +380,7 @@ async function listAllCustomMcpTools(client: Client, context: CustomMcpContext):
       timeout: context.requestTimeoutMs,
       signal: context.signal,
     });
+    assertNoCustomMcpTokenEcho(result, context.authorization);
     for (const tool of result.tools) {
       if (names.has(tool.name)) {
         throw new ProviderRequestError(502, `Remote MCP published duplicate tool name ${tool.name}.`);
@@ -395,11 +417,9 @@ async function withCustomMcpClient<T>(context: CustomMcpContext, run: (client: C
   const headers: Record<string, string> = {
     "user-agent": providerUserAgent,
   };
-  if (context.authorizationToken) {
-    const token = context.authorizationToken.startsWith("Bearer ")
-      ? context.authorizationToken
-      : `Bearer ${context.authorizationToken}`;
-    headers["authorization"] = token;
+  if (context.authorization) {
+    const { name, prefix, token } = context.authorization;
+    headers[name] = prefix ? `${prefix} ${token}` : token;
   }
 
   let lastError: unknown;
@@ -442,7 +462,21 @@ class CustomMcpCallbackError extends Error {
   }
 }
 
-function mapCustomMcpError(error: unknown, context?: CustomMcpContext): ProviderRequestError {
+function mapCustomMcpError(error: unknown, context: CustomMcpContext): ProviderRequestError {
+  const mapped = classifyCustomMcpError(error, context);
+  const token = context.authorization?.token;
+  if (token && (mapped.message.includes(token) || containsCustomMcpToken(mapped.details, token))) {
+    return new ProviderRequestError(
+      mapped.status,
+      "Custom MCP request failed. Remote error contained the configured credential.",
+      undefined,
+      mapped.code,
+    );
+  }
+  return mapped;
+}
+
+function classifyCustomMcpError(error: unknown, context: CustomMcpContext): ProviderRequestError {
   if (error instanceof ProviderRequestError) return error;
   if (error instanceof UnauthorizedError) {
     return customMcpTransportError(401, "Custom MCP credential is invalid or unauthorized", error, context);
@@ -479,12 +513,12 @@ function customMcpTransportError(
   status: number,
   message: string,
   cause: unknown,
-  context: CustomMcpContext | undefined,
+  context: CustomMcpContext,
 ): ProviderRequestError {
   return new ProviderRequestError(status, message, {
     source: "remote_mcp",
     phase: "transport",
-    endpointCount: context ? 1 + context.fallbackEndpoints.length : 1,
+    endpointCount: 1 + context.fallbackEndpoints.length,
     retryable: status >= 500,
     cause: cause instanceof Error ? cause.message : cause,
   });

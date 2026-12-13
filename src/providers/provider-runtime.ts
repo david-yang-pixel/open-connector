@@ -44,6 +44,8 @@ export interface ProviderFetchOptions {
    * derived from user/credential input. See {@link GuardedFetchOptions.skipDnsValidation}.
    */
   skipDnsValidation?: boolean;
+  /** Constrain all requests and redirect hops to a single credential origin. */
+  requiredOrigin?: string;
   /** Additional credential-bearing headers to strip from cross-origin redirects. */
   additionalSensitiveHeaders?: readonly string[];
 }
@@ -69,6 +71,7 @@ export function createProviderFetch(options: ProviderFetchOptions = {}): Provide
     allowPrivateNetwork: options.allowPrivateNetwork,
     skipDnsValidation: options.skipDnsValidation,
     additionalSensitiveHeaders: options.additionalSensitiveHeaders,
+    requiredOrigin: options.requiredOrigin,
     mapTransportError: (error) =>
       error instanceof TypeError
         ? new ProviderRequestError(502, `provider network request failed${describeTransportCauseCode(error)}`)

@@ -42,6 +42,8 @@ export interface GuardedFetchOptions {
   createError?: (message: string) => Error;
   /** Error factory for DNS lookup failures. Defaults to createError. */
   createResolutionError?: (message: string) => Error;
+  /** Restrict the initial request and every redirect to this origin, including the scheme and port. */
+  requiredOrigin?: string;
   /** Maximum redirect hops followed before the request fails. */
   maxRedirects?: number;
   /**
@@ -266,8 +268,8 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): typeof fe
       : options.lookup === undefined
         ? await resolveDefaultLookup()
         : options.lookup;
-    const guardHop = (value: string, fieldName: string): Promise<URL> =>
-      assertGuardedEgressUrl(value, {
+    const guardHop = async (value: string, fieldName: string): Promise<URL> => {
+      const target = await assertGuardedEgressUrl(value, {
         fieldName,
         createError,
         allowPrivateNetwork,
@@ -275,6 +277,11 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): typeof fe
         allowTrustedHosts: options.allowTrustedHosts,
         createResolutionError: options.createResolutionError,
       });
+      if (options.requiredOrigin !== undefined && target.origin !== options.requiredOrigin) {
+        throw createError("Only same-origin requests are allowed for this connection.");
+      }
+      return target;
+    };
 
     const request = input instanceof Request ? input : undefined;
     let url = await guardHop(request?.url ?? (input instanceof URL ? input.href : String(input)), "request URL");
