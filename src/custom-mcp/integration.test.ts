@@ -378,6 +378,55 @@ it("keeps a remote confirmation field inside a referenced object separate from l
   expect(remoteInputs).toEqual([remote]);
 });
 
+it.each(["anyOf", "oneOf"])(
+  "reserves remote control names across %s alternatives without combining their requirements",
+  async (keyword) => {
+    const app = await createApp();
+    tools[0].annotations = { destructiveHint: false };
+    tools[0].inputSchema = {
+      type: "object",
+      properties: { query: { type: "string" } },
+      required: ["query"],
+      $defs: { intent: { properties: { confirmOperation: { type: "boolean" } }, required: ["confirmOperation"] } },
+      [keyword]: [
+        { allOf: [{ $ref: "#/$defs/intent" }] },
+        { required: ["_confirmOperation"], properties: { confirmOperation: { type: "string" } } },
+      ],
+    };
+    const record = await add(app);
+    expect(record.actions[0].inputSchema.required).toEqual(["query", "__confirmOperation"]);
+    const call = (input: unknown) => request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+    const first = { query: "books", confirmOperation: true };
+    const second = { query: "notes", confirmOperation: "ready", _confirmOperation: true };
+    expect((await call(first)).status).toBe(400);
+    expect((await call({ query: "books", __confirmOperation: "write" })).status).toBe(400);
+    expect((await call({ ...first, __confirmOperation: "write" })).status).toBe(200);
+    expect((await call({ ...second, __confirmOperation: "write" })).status).toBe(200);
+    expect(remoteInputs).toEqual([first, second]);
+  },
+);
+
+it("reserves a pagination field declared by just one alternative", async () => {
+  const app = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    oneOf: [{ properties: { pagination: { type: "string" } }, required: ["pagination"] }, { required: ["query"] }],
+  };
+  toolResult = () => ({ content: [], structuredContent: { items: [] } });
+  const record = await add(app);
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: {
+      paginationRules: { find_items: { mode: "page", requestPageField: "page", responseItemsPath: "items" } },
+    },
+  });
+  expect((await patch.json()).actions[0].inputSchema.properties).toHaveProperty("_pagination");
+  const input = { pagination: "remote", _pagination: { mode: "all" } };
+  expect((await request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime")).status).toBe(200);
+  expect(remoteInputs).toEqual([{ pagination: "remote", page: 1 }]);
+});
+
 it("validates generated page arguments against a closed remote branch without forwarding the pagination control", async () => {
   const app = await createApp();
   tools[0].inputSchema = {

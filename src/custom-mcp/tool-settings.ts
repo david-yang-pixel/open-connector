@@ -34,24 +34,42 @@ function controlSchema(remote: JsonSchema): JsonSchema {
   const properties = new Map<string, JsonSchema>();
   const required = new Set<string>();
   let references: ReturnType<typeof dereference> | undefined;
-  const pending = new Set([remote]);
-  for (const schema of pending) {
-    for (const [key, field] of Object.entries(readSchemaProperties(schema))) {
-      if (!properties.has(key)) properties.set(key, field);
-    }
-    for (const key of readSchemaRequired(schema)) required.add(key);
-    for (const branch of looseArray(schema.allOf)) {
-      const member = optionalRecord(branch);
-      if (member) pending.add(member);
-    }
-    // A local reference may declare a remote field with the same name as a control.
-    if (typeof schema.$ref === "string" && schema.$ref.startsWith("#")) {
-      references ??= dereference(remote);
-      const base = new URL(optionalString(remote.$id) ?? optionalString(remote.id) ?? "", initialBaseURI);
-      const target = optionalRecord(references[new URL(schema.$ref, base).href]);
-      if (target) pending.add(target);
+  const alternatives = new Set<JsonSchema>();
+  function visit(pending: Set<JsonSchema>, conditional: boolean): void {
+    for (const schema of pending) {
+      // Alternatives reserve names, but only the original schema can decide which
+      // branch's types and required fields apply to the remote request.
+      for (const [key, field] of Object.entries(readSchemaProperties(schema))) {
+        if (!properties.has(key)) properties.set(key, conditional ? {} : field);
+      }
+      for (const key of readSchemaRequired(schema)) {
+        if (!conditional) required.add(key);
+        else if (!properties.has(key)) properties.set(key, {});
+      }
+      for (const branch of looseArray(schema.allOf)) {
+        const member = optionalRecord(branch);
+        if (member) pending.add(member);
+      }
+      for (const branch of [
+        ...looseArray(schema.anyOf),
+        ...looseArray(schema.oneOf),
+        schema.if,
+        schema.then,
+        schema.else,
+      ]) {
+        const member = optionalRecord(branch);
+        if (member) alternatives.add(member);
+      }
+      if (typeof schema.$ref === "string" && schema.$ref.startsWith("#")) {
+        references ??= dereference(remote);
+        const base = new URL(optionalString(remote.$id) ?? optionalString(remote.id) ?? "", initialBaseURI);
+        const target = optionalRecord(references[new URL(schema.$ref, base).href]);
+        if (target) pending.add(target);
+      }
     }
   }
+  visit(new Set([remote]), false);
+  visit(alternatives, true);
   const schema: JsonSchema = { type: "object", properties: Object.fromEntries(properties) };
   if (required.size) schema.required = [...required];
   for (const key of ["$schema", "$id", "$defs", "definitions", "title", "description"]) {
