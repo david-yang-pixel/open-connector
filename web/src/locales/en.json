@@ -703,6 +703,7 @@
       },
       "layerSummary": "Actions: {{action}} · Proxies: {{proxy}}",
       "tokenSummary": "Action allow rules {{allowed}} · Action block rules {{blocked}} · Proxy grants {{proxies}} · Further limited by the runtime baseline",
+      "connectionsNone": "No credential connections",
       "connectionsUnrestricted": "All connections",
       "connectionsRestricted": "Connections: {{names}}",
       "editor": {
@@ -752,7 +753,7 @@
         "connectionsUnrestrictedHint": "This token can use any stored connection, including default when the request omits a name.",
         "connectionsRestrictedHint": "This token can use only the selected provider connections.",
         "connectionsList": "Allowed connections",
-        "connectionsRequired": "Select at least one connection, or choose no additional restriction.",
+        "connectionsRequired": "Choose a connection or grant only tools from MCP services without authentication.",
         "tooManyConnections": "A connection list cannot contain more than 128 connections.",
         "connectionCount": "{{count}} connections",
         "noConnections": "No connections in this list.",
@@ -783,6 +784,10 @@
         "discard": "Discard changes"
       },
       "tools": {
+        "noAuthMcp": "MCP services without authentication",
+        "noAuthMcpHint": "Select a service to grant its current tools, or expand it to choose individual tools. New tools require a separate selection.",
+        "noAuthMcpLocked": "Global allow rules and block rules control the locked tools. Edit them under advanced rules.",
+        "noAuthMcpWildcard": "A service wildcard includes future tools. Changing the selection will keep only the tools selected here.",
         "connectionPermissions": "Connector and MCP permissions",
         "connectionPermissionsHint": "Choose connections, access levels, and available tools. Unselected connections cannot be used.",
         "configure": "Configure available tools",
@@ -820,9 +825,9 @@
         "advancedRules": "Advanced action rules (optional)",
         "advancedRulesHint": "Only for exceptional cross-connection allow or block rules. Normal access levels and tool selection need no rules.",
         "customRuleCount": "{{count}} custom rules",
-        "generatedRuleCount": "{{count}} auto-allowed services",
-        "generatedRules": "Auto-allowed from selected connections",
-        "generatedRulesHint": "With no allow rules, saving generates these rules from the selected connections. Adding a custom allow rule replaces them.",
+        "generatedRuleCount": "{{count}} generated rules",
+        "generatedRules": "Rules from selected connections and tools",
+        "generatedRulesHint": "These rules follow your selection unless you set a custom allowlist.",
         "legacyUnrestricted": "Legacy: all current and future connections",
         "legacyUnrestrictedHint": "This token cannot distinguish access per connection. Keep it or convert all current connections to read only.",
         "convertLegacy": "Convert to per-connection read only"

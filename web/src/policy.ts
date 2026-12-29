@@ -1,5 +1,7 @@
 import type { PolicyRules, ProviderDefinition, RuntimePolicyState, RuntimeTokenSummary } from "./model";
 
+export const policyRuleListMaxItems = 128;
+
 export type PolicySource = "deployment" | "runtime" | "token";
 export type PolicyResource = "action" | "proxy";
 export type AllowMode = "unrestricted" | "restricted";
@@ -86,7 +88,7 @@ export function validatePolicyEditorDraft(draft: PolicyEditorDraft, includeProxi
       : []),
   ];
   for (const [field, resource] of fields) {
-    if ((rules[field] ?? []).length > 128) {
+    if ((rules[field] ?? []).length > policyRuleListMaxItems) {
       issues.push({ field, code: "too_many" });
     }
     for (const rule of rules[field] ?? []) {

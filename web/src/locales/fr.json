@@ -703,6 +703,7 @@
       },
       "layerSummary": "Actions : {{action}} · Proxys : {{proxy}}",
       "tokenSummary": "Actions autorisées {{allowed}} · Actions bloquées {{blocked}} · Accès proxy {{proxies}} · Encore limité par la référence runtime",
+      "connectionsNone": "Aucune connexion avec identifiants",
       "connectionsUnrestricted": "Toutes les connexions",
       "connectionsRestricted": "Connexions : {{names}}",
       "editor": {
@@ -752,7 +753,7 @@
         "connectionsUnrestrictedHint": "Ce token peut utiliser n’importe quelle connexion enregistrée, y compris default lorsque la requête omet un nom.",
         "connectionsRestrictedHint": "Ce token ne peut utiliser que les connexions de fournisseur sélectionnées.",
         "connectionsList": "Connexions autorisées",
-        "connectionsRequired": "Sélectionnez au moins une connexion, ou choisissez aucune restriction supplémentaire.",
+        "connectionsRequired": "Sélectionnez une connexion ou autorisez uniquement des outils MCP sans authentification.",
         "tooManyConnections": "Une liste de connexions ne peut pas contenir plus de 128 connexions.",
         "connectionCount": "{{count}} connexions",
         "noConnections": "Aucune connexion dans cette liste.",
@@ -783,6 +784,10 @@
         "discard": "Abandonner les modifications"
       },
       "tools": {
+        "noAuthMcp": "Services MCP sans authentification",
+        "noAuthMcpHint": "Cochez un service pour autoriser ses outils actuels ou développez-le pour les choisir un par un. Les nouveaux outils devront être sélectionnés séparément.",
+        "noAuthMcpLocked": "Les règles globales et les blocages contrôlent les outils verrouillés. Modifiez-les dans les règles avancées.",
+        "noAuthMcpWildcard": "Le caractère générique autorise aussi les futurs outils. Si vous modifiez la sélection, seuls les outils cochés resteront autorisés.",
         "connectionPermissions": "Autorisations des connecteurs et MCP",
         "connectionPermissionsHint": "Choisissez les connexions, les niveaux d’accès et les outils disponibles. Les connexions non sélectionnées sont inutilisables.",
         "configure": "Configurer les outils disponibles",
@@ -820,9 +825,9 @@
         "advancedRules": "Règles d’action avancées (facultatif)",
         "advancedRulesHint": "Uniquement pour les exceptions d’autorisation ou de blocage entre connexions. Les niveaux d’accès et la sélection d’outils n’en ont pas besoin.",
         "customRuleCount": "{{count}} règles personnalisées",
-        "generatedRuleCount": "{{count}} services autorisés automatiquement",
-        "generatedRules": "Autorisé automatiquement selon les connexions sélectionnées",
-        "generatedRulesHint": "Sans règle d’autorisation, l’enregistrement génère ces règles à partir des connexions sélectionnées. Ajouter une règle d’autorisation personnalisée les remplace.",
+        "generatedRuleCount": "{{count}} règles générées",
+        "generatedRules": "Règles issues des connexions et outils sélectionnés",
+        "generatedRulesHint": "Ces règles suivent votre sélection, sauf si vous définissez une liste d’autorisation personnalisée.",
         "legacyUnrestricted": "Ancien format : toutes les connexions actuelles et futures",
         "legacyUnrestrictedHint": "Ce Token ne distingue pas les droits par connexion. Conservez-le ou convertissez toutes les connexions actuelles en lecture seule.",
         "convertLegacy": "Convertir en lecture seule par connexion"

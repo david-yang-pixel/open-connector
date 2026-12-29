@@ -102,7 +102,10 @@ destructive Actions, or full access independently. A new token has no proxy acce
 `allowedProxies` includes a provider service or `*`; those grants can only narrow the deployment
 and runtime proxy policy. `allowedConnections` is omitted or `[]` for unrestricted connection
 access and is not a deployment setting: there is no `OOMOL_CONNECT_ALLOWED_CONNECTIONS` variable.
-A non-empty list grants exact stable, opaque IDs returned by the connection APIs. Include the
+Set `allowedConnections` to `["@none"]` without any `connectionPermissions` to deny access to
+every credential connection, including discovery. This is how the console grants only selected
+tools from MCP services that need no credentials. Other non-empty lists grant exact stable, opaque
+IDs returned by the connection APIs. Include the
 default connection's ID if unnamed HTTP, MCP, or proxy requests should succeed. Virtual `no_auth`
 connections do not require a grant. Create requests may omit the field; updates must send
 `allowedConnections` so a PUT cannot drop an existing restriction.

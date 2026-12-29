@@ -1135,7 +1135,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Stable connection IDs granted to this stored runtime token. An empty list is unrestricted connection access. IDs are opaque values returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Stable connection IDs granted to this stored runtime token. An empty list is unrestricted connection access. IDs are opaque values returned by the connection APIs. Use @none as the sole entry with no connection permissions to deny all credential connections. Virtual no_auth connections do not require grants.",
             ),
             connectionPermissions: connectionPermissionArraySchema(
               "Per-connection action access. read permits read actions, write also permits non-destructive writes, and full also permits destructive actions and raw proxy requests.",
@@ -1171,7 +1171,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Optional stable connection IDs granted to the new token. Omit or leave empty for unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Optional stable connection IDs granted to the new token. Omit or leave empty for unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Use @none as the sole entry with no connection permissions to deny all credential connections. Virtual no_auth connections do not require grants.",
             ),
             connectionPermissions: connectionPermissionArraySchema(
               "Optional per-connection action access grants. When present, their connection IDs become the token connection allowlist.",
@@ -1193,7 +1193,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
               "Trigger IDs explicitly granted to this token. Omit or leave empty to deny all Trigger operations.",
             ),
             allowedConnections: connectionIdArraySchema(
-              "Stable connection IDs granted to this stored token. An empty list is unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Virtual no_auth connections do not require grants.",
+              "Stable connection IDs granted to this stored token. An empty list is unrestricted connection access. A non-empty list matches exact opaque IDs returned by the connection APIs. Use @none as the sole entry with no connection permissions to deny all credential connections. Virtual no_auth connections do not require grants.",
             ),
             connectionPermissions: connectionPermissionArraySchema(
               "Per-connection action access grants. When present, their connection IDs become the token connection allowlist.",

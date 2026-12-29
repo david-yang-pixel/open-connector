@@ -132,6 +132,67 @@ async function add(app: ConnectApp, auth: unknown = { type: "none" }): Promise<C
   return record;
 }
 
+it("persists no-auth MCP tool selections without granting account discovery or future tools", async () => {
+  const app = await createApp("Built-in");
+  const record = await add(app);
+  const service = record.service;
+  const privateService = "private_inventory";
+  const registered = await request(app, "/api/custom-mcp", "POST", {
+    displayName: "Private Inventory",
+    service: privateService,
+    endpoint: "https://mcp.example.com/mcp",
+    auth: { type: "headers", headers: [{ name: "Authorization", prefix: "Bearer " }] },
+  });
+  expect(registered.status).toBe(201);
+  const connection = await (
+    await request(app, `/api/connections/${privateService}`, "PUT", {
+      authType: "custom_credential",
+      connectionName: "default",
+      values: { Authorization: "fixture" },
+    })
+  ).json();
+  expect(connection.id).toBeTruthy();
+  const providers = await (await request(app, "/api/providers?locale=zh-CN")).json();
+  expect(providers).toContainEqual(expect.objectContaining({ service, customMcp: true, authTypes: ["no_auth"] }));
+  expect(providers).toContainEqual(
+    expect.objectContaining({ service: privateService, customMcp: true, authTypes: ["custom_credential"] }),
+  );
+  expect(providers.find((provider: { service: string }) => provider.service === "builtin")).not.toHaveProperty(
+    "customMcp",
+  );
+
+  const allowed = `${service}.find_items`;
+  const policy = {
+    allowedActions: [allowed],
+    blockedActions: [],
+    allowedConnections: ["@none"],
+    connectionPermissions: [],
+    allowedProxies: [],
+  };
+  const { record: key, token } = await (
+    await request(app, "/api/runtime-tokens", "POST", { name: "Tools", ...policy })
+  ).json();
+  expect(key).toMatchObject(policy);
+  const accounts = await (await request(app, `/v1/apps/services/${privateService}`, "GET", undefined, token)).json();
+  expect(accounts.data).toEqual([]);
+  const call = (id: string) => request(app, `/v1/actions/${id}`, "POST", { input: { query: "books" } }, token);
+  expect((await call(allowed)).status).toBe(200);
+  tools.push({ ...tools[0], name: "find_images" });
+  await request(app, `/api/custom-mcp/${service}/sync`, "POST", {});
+  const added = `${service}.find_images`;
+  expect(await (await call(added)).json()).toMatchObject({ errorCode: "action_not_allowed" });
+  const updated = await request(app, `/api/runtime-tokens/${key.id}`, "PUT", {
+    ...policy,
+    allowedActions: [added],
+    allowedConnections: [connection.id],
+    connectionPermissions: [{ connectionId: connection.id, access: "read" }],
+  });
+  expect(updated.status).toBe(200);
+  expect(await (await call(allowed)).json()).toMatchObject({ errorCode: "action_not_allowed" });
+  expect((await call(added)).status).toBe(200);
+  expect(toolCalls.map((call) => call.name)).toEqual(["find_items", "find_images"]);
+});
+
 it("discovers tools, refreshes another instance, searches and executes ordinary actions", async () => {
   const app = await createApp();
   const other = await createApp();

@@ -74,6 +74,7 @@ export function customMcpProvider(record: CustomMcpRecord): ProviderDefinition {
   const auth = providerAuth(record.auth);
   return {
     service: record.service,
+    customMcp: true,
     displayName: record.displayName,
     categories: ["Developer Tools"],
     authTypes: [auth.type],

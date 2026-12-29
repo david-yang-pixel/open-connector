@@ -279,6 +279,8 @@ export type ActionDefinition = {
  * Public catalog definition for one provider or app.
  */
 export type ProviderDefinition = {
+  /** Registered remote MCP service published by the runtime catalog. */
+  customMcp?: boolean;
   /** Stable lowercase service id used in action ids, routes, and catalog filenames. */
   service: string;
   /** Human-readable provider name. */

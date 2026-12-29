@@ -703,6 +703,7 @@
       },
       "layerSummary": "Actions は {{action}} · Proxies は {{proxy}}",
       "tokenSummary": "Action allow rules {{allowed}} · Action block rules {{blocked}} · Proxy grants {{proxies}} · Runtime ベースラインでさらに制限",
+      "connectionsNone": "認証情報を使う接続なし",
       "connectionsUnrestricted": "すべての接続",
       "connectionsRestricted": "接続: {{names}}",
       "editor": {
@@ -752,7 +753,7 @@
         "connectionsUnrestrictedHint": "この token は保存済みの任意の connection を使用できます。リクエストで名前を省略した場合は default を使います。",
         "connectionsRestrictedHint": "この token は選択した Provider の connection だけを使用できます。",
         "connectionsList": "許可する connections",
-        "connectionsRequired": "connection を少なくとも 1 つ選択するか、追加制限なしを選択してください。",
+        "connectionsRequired": "接続を選択するか、認証不要の MCP ツールのみを許可してください。",
         "tooManyConnections": "connection リストには 128 個までしか含められません。",
         "connectionCount": "{{count}} 件の connections",
         "noConnections": "このリストに connections はありません。",
@@ -783,6 +784,10 @@
         "discard": "変更を破棄"
       },
       "tools": {
+        "noAuthMcp": "認証不要の MCP サービス",
+        "noAuthMcpHint": "サービスを選ぶと現在の全ツールを許可します。展開すると個別に選べます。今後追加されるツールは別途選択してください。",
+        "noAuthMcpLocked": "ロックされたツールには全体の許可ルールまたはブロックルールが適用されています。詳細ルールで変更できます。",
+        "noAuthMcpWildcard": "このサービスのワイルドカードは今後追加されるツールも許可します。選択を変更すると、選択したツールだけが許可されます。",
         "connectionPermissions": "コネクターと MCP の権限",
         "connectionPermissionsHint": "接続、アクセスレベル、利用可能なツールを選択します。未選択の接続は使用できません。",
         "configure": "利用可能なツールを設定",
@@ -820,9 +825,9 @@
         "advancedRules": "高度なアクションルール（任意）",
         "advancedRulesHint": "接続をまたぐ例外的な許可・拒否にのみ使用します。通常のアクセスレベルとツール選択には不要です。",
         "customRuleCount": "カスタムルール {{count}} 件",
-        "generatedRuleCount": "自動許可 {{count}} サービス",
-        "generatedRules": "選択した接続から自動許可",
-        "generatedRulesHint": "許可ルールが空の場合、保存時に選択した接続から以下のルールを生成します。カスタム許可ルールを追加すると、そちらが優先されます。",
+        "generatedRuleCount": "自動生成されたルール {{count}} 件",
+        "generatedRules": "選択した接続とツールに基づくルール",
+        "generatedRulesHint": "カスタム許可リストを指定しない限り、選択に合わせてルールが更新されます。",
         "legacyUnrestricted": "旧形式：現在および将来の全接続",
         "legacyUnrestrictedHint": "この Token は接続ごとの権限を区別できません。維持するか、現在の全接続を読み取り専用へ変換できます。",
         "convertLegacy": "接続ごとの読み取り専用へ変換"

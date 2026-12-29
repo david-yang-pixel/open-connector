@@ -57,6 +57,9 @@ export interface ConnectionPermissionGrant {
   allowProxy?: boolean;
 }
 
+/** A nonempty allowlist that explicitly denies all credential connections, including discovery. */
+export const noConnectionsRule = "@none";
+
 export interface TokenPolicy {
   allowedActions: string[];
   blockedActions: string[];
@@ -294,7 +297,7 @@ export class ActionPolicySnapshot {
       return { allowed: true, checks: [] };
     }
 
-    if (connectionId && this.allowedConnections.includes(connectionId)) {
+    if (connectionId && connectionId !== noConnectionsRule && this.allowedConnections.includes(connectionId)) {
       return {
         allowed: true,
         checks: [{ source: "token", outcome: "allow_match", rule: connectionId }],
