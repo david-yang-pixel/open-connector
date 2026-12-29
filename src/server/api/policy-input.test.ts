@@ -76,6 +76,18 @@ describe("policy input", () => {
     });
   });
 
+  it("reserves @none for a standalone deny-all connection rule", () => {
+    const input = { allowedConnections: [" @none "] };
+    expect(readTokenPolicy(input, true).allowedConnections).toEqual(["@none"]);
+    expect(() => readTokenPolicy({ allowedConnections: ["@none", "work"] }, true)).toThrow("Use @none alone");
+    expect(() =>
+      readTokenPolicy({ ...input, connectionPermissions: [{ connectionId: "work", access: "read" }] }, true),
+    ).toThrow("Use @none alone");
+    expect(() => readTokenPolicy({ connectionPermissions: [{ connectionId: "@none", access: "full" }] }, true)).toThrow(
+      "not a connection ID",
+    );
+  });
+
   it("requires allowedConnections on update so a PUT cannot drop an existing grant", () => {
     expect(() => readTokenPolicy({ allowedActions: [], blockedActions: [], allowedProxies: [] })).toThrow(
       "allowedConnections must be an array of strings",

@@ -1,4 +1,4 @@
-import type { ConnectionGrantDraft } from "./access-page";
+import type { ConnectionGrantDraft, TokenPolicyDraft } from "./access-page";
 import type { ConnectionRecord, ProviderDefinition } from "./model";
 import type { ReactNode, SubmitEvent } from "react";
 
@@ -7,15 +7,14 @@ import { AlertTriangle, Check, Loader2, ShieldCheck, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
-  connectionGrantIssue,
   connectionGrantOptions,
   createRecommendedConnectionGrantDraft,
   emptyPolicyRules,
-  runtimeTokenPolicyBody,
+  tokenPermissionState,
   TokenPermissionEditor,
 } from "./access-page";
 import { ApiError, apiGet, apiPost } from "./api";
-import { createPolicyEditorDraft, policyRulesFromEditorDraft, validatePolicyEditorDraft } from "./policy";
+import { createPolicyEditorDraft } from "./policy";
 import { FormStatus, InlineError } from "./shared-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,26 +111,23 @@ function AuthorizeForm(props: AuthorizeFormProps): ReactNode {
     [props.connections, props.providers],
   );
   const [name, setName] = useState(request.clientName);
-  const [draft, setDraft] = useState(() => createPolicyEditorDraft(emptyPolicyRules()));
+  const [draft, setDraft] = useState<TokenPolicyDraft>(() => createPolicyEditorDraft(emptyPolicyRules()));
   // Match the Access page: new tokens start read-only on every connection.
   const [connections, setConnections] = useState<ConnectionGrantDraft>(() =>
     createRecommendedConnectionGrantDraft(connectionOptions),
   );
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const issues = validatePolicyEditorDraft(draft, false);
-  const connectionIssue = connectionGrantIssue(connections);
+  const permissions = tokenPermissionState({ draft, connections, connectionOptions, providers: props.providers });
   const callbackHost = useMemo(() => new URL(request.redirectUri).host, [request.redirectUri]);
 
   async function answer(decision: "approve" | "deny"): Promise<void> {
+    if (decision === "approve" && permissions.invalid) return;
     setPending(decision);
     setStatus(null);
     try {
       const path = `/api/mcp-oauth/requests/${encodeURIComponent(request.id)}/${decision}`;
-      const body =
-        decision === "approve"
-          ? { name, ...runtimeTokenPolicyBody(policyRulesFromEditorDraft(draft), connections, connectionOptions) }
-          : {};
+      const body = decision === "approve" ? { name, ...permissions.body } : {};
       const { redirectUrl } = await apiPost<AuthorizationRedirect>(path, body);
       window.location.assign(redirectUrl);
     } catch (caught) {
@@ -203,10 +199,7 @@ function AuthorizeForm(props: AuthorizeFormProps): ReactNode {
           {pending === "deny" ? <Loader2 className="spin" size={16} /> : <X size={16} />}
           {t("authorize.deny")}
         </Button>
-        <Button
-          type="submit"
-          disabled={pending !== null || !name.trim() || issues.length > 0 || connectionIssue != null}
-        >
+        <Button type="submit" disabled={pending !== null || !name.trim() || permissions.invalid}>
           {pending === "approve" ? <Loader2 className="spin" size={16} /> : <Check size={16} />}
           {t("authorize.approve")}
         </Button>

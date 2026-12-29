@@ -36,9 +36,11 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { noConnectionsRule } from "../../src/core/action-policy";
 import { apiGet, apiDelete, apiPost, apiPut } from "./api";
 import { ConnectionToolPolicyDialog } from "./connection-tool-policy-dialog";
 import { connectionDiscoveredToolCount, formatDate } from "./model";
+import { NoAuthMcpEditor, noAuthMcpServices } from "./no-auth-mcp";
 import {
   countAllowedActions,
   countAllowedProxies,
@@ -49,6 +51,7 @@ import {
   policyEditorDraftEquals,
   policyLayers,
   policyRuleCandidates,
+  policyRuleListMaxItems,
   policyRulesFromEditorDraft,
   validatePolicyEditorDraft,
 } from "./policy";
@@ -90,17 +93,22 @@ export interface ConnectionGrantOption {
   isDefault?: boolean;
 }
 
+export interface TokenPolicyDraft extends PolicyEditorDraft {
+  /** Selected MCP tool IDs or existing service wildcards alongside the generated connection rules. */
+  generatedMcpActions?: string[];
+}
+
 interface CreateTokenDialogProps {
   name: string;
   created: RuntimeTokenCreation | null;
   status: string | null;
   copied: boolean;
-  draft: PolicyEditorDraft;
+  draft: TokenPolicyDraft;
   connections: ConnectionGrantDraft;
   connectionOptions: ConnectionGrantOption[];
   providers: ProviderDefinition[];
   onNameChange(name: string): void;
-  onDraftChange(draft: PolicyEditorDraft): void;
+  onDraftChange(draft: TokenPolicyDraft): void;
   onConnectionsChange(draft: ConnectionGrantDraft): void;
   onSubmit(event: SubmitEvent<HTMLFormElement>): Promise<void>;
   onCopy(token: string): void;
@@ -121,11 +129,13 @@ export function createTokenDialogMode(created: RuntimeTokenCreation | null): "fo
 export function AccessPage(props: AccessPageProps): ReactNode {
   const t = useTranslate();
   const [name, setName] = useState("");
-  const [createDraft, setCreateDraft] = useState(() => createPolicyEditorDraft(emptyPolicyRules()));
+  const [createDraft, setCreateDraft] = useState<TokenPolicyDraft>(() => createPolicyEditorDraft(emptyPolicyRules()));
   const [createConnections, setCreateConnections] = useState(() => createConnectionGrantDraft());
   const [created, setCreated] = useState<RuntimeTokenCreation | null>(null);
   const [editingToken, setEditingToken] = useState<RuntimeTokenSummary | null>(null);
-  const [editTokenDraft, setEditTokenDraft] = useState(() => createPolicyEditorDraft(emptyPolicyRules()));
+  const [editTokenDraft, setEditTokenDraft] = useState<TokenPolicyDraft>(() =>
+    createPolicyEditorDraft(emptyPolicyRules()),
+  );
   const [editConnections, setEditConnections] = useState(() => createConnectionGrantDraft());
   const [policy, setPolicy] = useState(props.policy);
   const [runtimeDraft, setRuntimeDraft] = useState(() => createPolicyEditorDraft(props.policy.runtime));
@@ -172,13 +182,19 @@ export function AccessPage(props: AccessPageProps): ReactNode {
 
   async function submitToken(event: SubmitEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    const { invalid, body } = tokenPermissionState({
+      draft: createDraft,
+      connections: createConnections,
+      connectionOptions,
+      providers: props.providers,
+    });
+    if (invalid) return;
     setTokenStatus(t("access.creating"));
     setCreated(null);
-    const rules = policyRulesFromEditorDraft(createDraft);
     try {
       const result = await apiPost<RuntimeTokenCreation>("/api/runtime-tokens", {
         name,
-        ...runtimeTokenPolicyBody(rules, createConnections, connectionOptions),
+        ...body,
       });
       setCreated(result);
       setName("");
@@ -224,13 +240,14 @@ export function AccessPage(props: AccessPageProps): ReactNode {
     if (!editingToken) {
       return;
     }
-    const rules = policyRulesFromEditorDraft(editTokenDraft);
+    const { invalid, body } = tokenPermissionState(
+      { draft: editTokenDraft, connections: editConnections, connectionOptions, providers: props.providers },
+      editingToken,
+    );
+    if (invalid) return;
     setTokenStatus(t("access.policy.saving"));
     try {
-      await apiPut(
-        `/api/runtime-tokens/${editingToken.id}`,
-        runtimeTokenPolicyBody(rules, editConnections, connectionOptions),
-      );
+      await apiPut(`/api/runtime-tokens/${editingToken.id}`, body);
       setEditingToken(null);
       setTokenStatus(t("access.policy.saved"));
       props.onRefresh();
@@ -269,19 +286,9 @@ export function AccessPage(props: AccessPageProps): ReactNode {
   }
 
   function openPolicyEditor(token: RuntimeTokenSummary): void {
-    const connections = createConnectionGrantDraft(token.allowedConnections ?? [], token.connectionPermissions);
-    const generatedActions = connectionScopedAllowedActions([], connections, connectionOptions);
+    const { draft, connections } = editTokenPermissions(token, connectionOptions, props.providers);
     setEditingToken(token);
-    setEditTokenDraft(
-      createPolicyEditorDraft({
-        allowedActions: sameStringSet(token.allowedActions, generatedActions) ? [] : token.allowedActions,
-        blockedActions: token.blockedActions,
-        allowedProxies: [],
-        blockedProxies: [],
-        allowedTriggers: token.allowedTriggers ?? [],
-        blockedTriggers: [],
-      }),
-    );
+    setEditTokenDraft(draft);
     setEditConnections(connections);
     setTokenStatus(null);
   }
@@ -859,8 +866,7 @@ function CreateTokenDialog(props: CreateTokenDialogProps): ReactNode {
   const t = useTranslate();
   const mode = createTokenDialogMode(props.created);
   const created = mode === "created" ? props.created : null;
-  const issues = validatePolicyEditorDraft(props.draft, false);
-  const connectionIssue = connectionGrantIssue(props.connections);
+  const { invalid } = tokenPermissionState(props);
 
   return (
     <Dialog open onOpenChange={(open) => (!open ? props.onClose() : undefined)}>
@@ -929,7 +935,7 @@ function CreateTokenDialog(props: CreateTokenDialogProps): ReactNode {
                   <Button variant="outline" type="button" onClick={props.onClose}>
                     {t("common.close")}
                   </Button>
-                  <Button type="submit" disabled={!props.name.trim() || issues.length > 0 || connectionIssue != null}>
+                  <Button type="submit" disabled={!props.name.trim() || invalid}>
                     <KeyRound size={16} />
                     {t("access.createToken")}
                   </Button>
@@ -945,12 +951,12 @@ function CreateTokenDialog(props: CreateTokenDialogProps): ReactNode {
 
 interface EditTokenPolicyDialogProps {
   token: RuntimeTokenSummary;
-  draft: PolicyEditorDraft;
+  draft: TokenPolicyDraft;
   connections: ConnectionGrantDraft;
   connectionOptions: ConnectionGrantOption[];
   providers: ProviderDefinition[];
   status: string | null;
-  onDraftChange(draft: PolicyEditorDraft): void;
+  onDraftChange(draft: TokenPolicyDraft): void;
   onConnectionsChange(draft: ConnectionGrantDraft): void;
   onSubmit(event: SubmitEvent<HTMLFormElement>): Promise<void>;
   onClose(): void;
@@ -958,8 +964,7 @@ interface EditTokenPolicyDialogProps {
 
 function EditTokenPolicyDialog(props: EditTokenPolicyDialogProps): ReactNode {
   const t = useTranslate();
-  const issues = validatePolicyEditorDraft(props.draft, false);
-  const connectionIssue = connectionGrantIssue(props.connections);
+  const { invalid } = tokenPermissionState(props);
   return (
     <Dialog open onOpenChange={(open) => (!open ? props.onClose() : undefined)}>
       <DialogContent
@@ -991,7 +996,7 @@ function EditTokenPolicyDialog(props: EditTokenPolicyDialogProps): ReactNode {
                 <Button variant="outline" type="button" onClick={props.onClose}>
                   {t("common.close")}
                 </Button>
-                <Button type="submit" disabled={issues.length > 0 || connectionIssue != null}>
+                <Button type="submit" disabled={invalid}>
                   <Save size={16} />
                   {t("access.policy.save")}
                 </Button>
@@ -1004,22 +1009,120 @@ function EditTokenPolicyDialog(props: EditTokenPolicyDialogProps): ReactNode {
   );
 }
 
-interface TokenPermissionEditorProps {
-  draft: PolicyEditorDraft;
+interface TokenPermissionInput {
+  draft: TokenPolicyDraft;
   providers: ProviderDefinition[];
   connections: ConnectionGrantDraft;
   connectionOptions: ConnectionGrantOption[];
-  onDraftChange(draft: PolicyEditorDraft): void;
+}
+
+interface TokenPermissionEditorProps extends TokenPermissionInput {
+  onDraftChange(draft: TokenPolicyDraft): void;
   onConnectionsChange(draft: ConnectionGrantDraft): void;
+}
+
+function mcpRuleSet(services: ProviderDefinition[]): Set<string> {
+  return new Set(
+    services.flatMap((provider) => [`${provider.service}.*`, ...provider.actions.map((action) => action.id)]),
+  );
+}
+
+export function editTokenPermissions(
+  token: RuntimeTokenSummary,
+  options: ConnectionGrantOption[],
+  providers: ProviderDefinition[],
+): Pick<TokenPermissionInput, "draft" | "connections"> {
+  const connections = createConnectionGrantDraft(token.allowedConnections, token.connectionPermissions);
+  const mcpRules = mcpRuleSet(noAuthMcpServices(providers));
+  const otherRules = token.allowedActions.filter((rule) => !mcpRules.has(rule));
+  const generated =
+    connections.mode === "restricted" &&
+    token.allowedActions.length > 0 &&
+    sameStringSet(otherRules, connectionScopedAllowedActions([], connections, options));
+  // A stored empty allowlist grants all actions, even on a connection-restricted key.
+  const allowedActions =
+    token.allowedActions.length === 0 && connections.mode === "restricted" ? ["*"] : token.allowedActions;
+  const draft: TokenPolicyDraft = createPolicyEditorDraft({
+    allowedActions: generated ? [] : allowedActions,
+    blockedActions: token.blockedActions,
+    allowedProxies: token.allowedProxies,
+    blockedProxies: [],
+    allowedTriggers: token.allowedTriggers ?? [],
+    blockedTriggers: [],
+  });
+  if (generated) draft.generatedMcpActions = token.allowedActions.filter((rule) => mcpRules.has(rule));
+  return { draft, connections };
+}
+
+interface TokenPermissionState {
+  body: ReturnType<typeof runtimeTokenPolicyBody>;
+  invalid: boolean;
+  generatedActions: string[];
+  services: ProviderDefinition[];
+  mcpOnly: boolean;
+  automatic: boolean;
+  generatedIssue?: "too_many" | "required";
+}
+
+export function tokenPermissionState(
+  { draft, providers, connections, connectionOptions }: TokenPermissionInput,
+  original?: RuntimeTokenSummary,
+): TokenPermissionState {
+  const services = noAuthMcpServices(providers);
+  const rules = policyRulesFromEditorDraft(draft);
+  const body = runtimeTokenPolicyBody(rules, connections, connectionOptions);
+  const automatic = draft.actionAllowMode === "unrestricted" && connections.mode === "restricted";
+  if (automatic) body.allowedActions.push(...(draft.generatedMcpActions ?? []));
+  if (original) {
+    // Editing just the Action rules must not upgrade legacy grants or drop independently granted proxies.
+    const previous = createConnectionGrantDraft(original.allowedConnections, original.connectionPermissions);
+    if (
+      previous.mode === connections.mode &&
+      JSON.stringify(connectionPermissionsFromDraft(previous)) === JSON.stringify(body.connectionPermissions)
+    ) {
+      body.connectionPermissions = original.connectionPermissions ?? [];
+      body.allowedConnections = original.allowedConnections;
+      body.allowedProxies = original.allowedProxies;
+    }
+    if (!original.allowedActions.length && sameStringSet(body.allowedActions, ["*"])) body.allowedActions = [];
+  }
+  const mcpRules = mcpRuleSet(services);
+  const mcpOnly =
+    connections.mode === "restricted" &&
+    !connections.ids.length &&
+    body.allowedActions.length > 0 &&
+    body.allowedActions.every((rule) => mcpRules.has(rule)) &&
+    !body.allowedProxies.length &&
+    !body.allowedTriggers.length;
+  // A deleted connection can leave an ID with no service to generate a rule for.
+  const generatedIssue =
+    automatic && body.allowedActions.length > policyRuleListMaxItems
+      ? "too_many"
+      : automatic && connections.ids.length > 0 && !body.allowedActions.length
+        ? "required"
+        : undefined;
+  const invalid =
+    generatedIssue !== undefined ||
+    validatePolicyEditorDraft(draft, false).length > 0 ||
+    connectionGrantIssue(connections, mcpOnly) != null;
+  return {
+    body,
+    invalid,
+    generatedActions: automatic ? body.allowedActions : [],
+    services,
+    mcpOnly,
+    automatic,
+    generatedIssue,
+  };
 }
 
 export function TokenPermissionEditor(props: TokenPermissionEditorProps): ReactNode {
   const t = useTranslate();
   const customRuleCount = props.draft.rules.allowedActions.length + props.draft.rules.blockedActions.length;
-  const generatedActions =
-    props.draft.rules.allowedActions.length === 0
-      ? connectionScopedAllowedActions([], props.connections, props.connectionOptions)
-      : [];
+  const { services, generatedActions, mcpOnly, automatic, generatedIssue } = tokenPermissionState(props);
+  const mcpRules = automatic
+    ? { ...props.draft.rules, allowedActions: props.draft.generatedMcpActions ?? [] }
+    : props.draft.rules;
   return (
     <div className="token-permission-editor">
       <section className="token-permission-primary">
@@ -1033,11 +1136,37 @@ export function TokenPermissionEditor(props: TokenPermissionEditorProps): ReactN
         <ConnectionGrantEditor
           draft={props.connections}
           options={props.connectionOptions}
+          mcpOnly={mcpOnly}
           onChange={props.onConnectionsChange}
         />
       </section>
 
-      <details className="token-permission-advanced" open={customRuleCount > 0 || undefined}>
+      <NoAuthMcpEditor
+        services={services}
+        rules={mcpRules}
+        unrestricted={!automatic && props.draft.actionAllowMode === "unrestricted"}
+        onChange={(allowedActions) =>
+          props.onDraftChange(
+            automatic
+              ? { ...props.draft, generatedMcpActions: allowedActions }
+              : { ...props.draft, rules: { ...props.draft.rules, allowedActions } },
+          )
+        }
+      />
+      {generatedIssue ? (
+        <p role="alert" className="policy-rule-error">
+          {t(
+            generatedIssue === "too_many"
+              ? "access.policy.editor.tooManyRules"
+              : "access.policy.editor.actionAllowRequired",
+          )}
+        </p>
+      ) : null}
+
+      <details
+        className="token-permission-advanced"
+        open={customRuleCount > 0 || props.draft.actionAllowMode === "restricted" || undefined}
+      >
         <summary>
           <span>
             <strong>{t("access.policy.tools.advancedRules")}</strong>
@@ -1069,7 +1198,20 @@ export function TokenPermissionEditor(props: TokenPermissionEditorProps): ReactN
             providers={props.providers}
             includeProxies={false}
             showActionPresets={false}
-            onChange={props.onDraftChange}
+            onChange={(draft) => {
+              if (automatic && draft.actionAllowMode === "restricted" && props.draft.generatedMcpActions?.length) {
+                props.onDraftChange({
+                  ...draft,
+                  generatedMcpActions: undefined,
+                  rules: {
+                    ...draft.rules,
+                    allowedActions: draft.rules.allowedActions.length ? draft.rules.allowedActions : generatedActions,
+                  },
+                });
+              } else {
+                props.onDraftChange(draft);
+              }
+            }}
           />
         </div>
       </details>
@@ -1109,6 +1251,10 @@ function tokenConnectionSummary(
   connectionLabels: Map<string, string>,
 ): { preview: string; title: string } {
   const allowedConnections = token.allowedConnections ?? [];
+  if (allowedConnections.includes(noConnectionsRule)) {
+    const none = t("access.policy.connectionsNone");
+    return { preview: none, title: none };
+  }
   if (allowedConnections.length === 0) {
     const unrestricted = t("access.policy.connectionsUnrestricted");
     return { preview: unrestricted, title: unrestricted };
@@ -1173,16 +1319,17 @@ export function emptyPolicyRules(): PolicyRules {
 }
 
 const defaultConnectionName = "default";
-const connectionListMaxItems = 128;
+const connectionListMaxItems = policyRuleListMaxItems;
 
 export function createConnectionGrantDraft(
   ids: string[] = [],
   permissions: ConnectionPermissionGrant[] = [],
 ): ConnectionGrantDraft {
   const permissionById = new Map(permissions.map((grant) => [grant.connectionId, grant]));
-  const effectiveIds = ids.length > 0 ? ids : permissions.map((grant) => grant.connectionId);
+  const effectiveIds =
+    ids.length > 0 ? ids.filter((id) => id !== noConnectionsRule) : permissions.map((grant) => grant.connectionId);
   return {
-    mode: effectiveIds.length > 0 ? "restricted" : "unrestricted",
+    mode: ids.length || permissions.length ? "restricted" : "unrestricted",
     ids: [...effectiveIds],
     accessById: Object.fromEntries(effectiveIds.map((id) => [id, permissionById.get(id)?.access ?? "full"])),
     toolPolicyById: Object.fromEntries(
@@ -1211,7 +1358,8 @@ export function createRecommendedConnectionGrantDraft(options: ConnectionGrantOp
 }
 
 export function allowedConnectionsFromDraft(draft: ConnectionGrantDraft): string[] {
-  return draft.mode === "restricted" ? [...draft.ids] : [];
+  if (draft.mode === "unrestricted") return [];
+  return draft.ids.length ? [...draft.ids] : [noConnectionsRule];
 }
 
 export function connectionPermissionsFromDraft(draft: ConnectionGrantDraft): ConnectionPermissionGrant[] {
@@ -1305,15 +1453,23 @@ export function connectionGrantOptions(
   });
 }
 
-export function connectionGrantIssue(draft: ConnectionGrantDraft): "required" | "too_many" | undefined {
+export function connectionGrantIssue(
+  draft: ConnectionGrantDraft,
+  mcpOnly = false,
+): "required" | "too_many" | undefined {
   if (draft.mode !== "restricted") {
     return undefined;
   }
-  return draft.ids.length === 0 ? "required" : draft.ids.length > connectionListMaxItems ? "too_many" : undefined;
+  return draft.ids.length === 0 && !mcpOnly
+    ? "required"
+    : draft.ids.length > connectionListMaxItems
+      ? "too_many"
+      : undefined;
 }
 
 interface ConnectionGrantEditorProps {
   draft: ConnectionGrantDraft;
+  mcpOnly?: boolean;
   options: ConnectionGrantOption[];
   onChange(draft: ConnectionGrantDraft): void;
 }
@@ -1327,7 +1483,7 @@ export function ConnectionGrantEditor(props: ConnectionGrantEditorProps): ReactN
       .filter((id) => !props.options.some((option) => option.id === id))
       .map((id) => ({ id, service: "unknown", name: id, provider: t("access.policy.editor.unknownRule") })),
   ];
-  const issue = connectionGrantIssue(props.draft);
+  const issue = connectionGrantIssue(props.draft, props.mcpOnly);
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedServices, setExpandedServices] = useState<Set<string>>(() => new Set(options.map((o) => o.service)));
   const [viewingToolsOption, setViewingToolsOption] = useState<ConnectionGrantOption | null>(null);

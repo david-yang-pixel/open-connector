@@ -90,6 +90,7 @@ export interface FullActionDefinition extends ActionDefinition {
 
 export interface ProviderDefinition {
   service: string;
+  customMcp?: boolean;
   displayName: string;
   description?: string;
   categories: string[];

@@ -703,6 +703,7 @@
       },
       "layerSummary": "操作：{{action}} · 代理：{{proxy}}",
       "tokenSummary": "操作允许规则 {{allowed}} 条 · 操作阻止规则 {{blocked}} 条 · Proxy 授权 {{proxies}} 条 · 仍受运行时基线限制",
+      "connectionsNone": "未授权凭证连接",
       "connectionsUnrestricted": "全部连接",
       "connectionsRestricted": "连接：{{names}}",
       "editor": {
@@ -752,7 +753,7 @@
         "connectionsUnrestrictedHint": "此 Token 可以使用任何已存储的连接；请求未指定名称时使用 default。",
         "connectionsRestrictedHint": "此 Token 只能使用下方选中的 Provider 连接。",
         "connectionsList": "允许的连接",
-        "connectionsRequired": "请至少选择一个连接，或选择不额外限制。",
+        "connectionsRequired": "请至少选择一个连接，或仅授权免认证 MCP 工具。",
         "tooManyConnections": "连接列表最多包含 128 个连接。",
         "connectionCount": "{{count}} 个连接",
         "noConnections": "这个列表中暂无连接。",
@@ -783,6 +784,10 @@
         "discard": "放弃修改"
       },
       "tools": {
+        "noAuthMcp": "免认证 MCP 服务",
+        "noAuthMcpHint": "勾选服务可授权当前全部工具，展开后可逐项选择。以后新增的工具需要另行勾选。",
+        "noAuthMcpLocked": "部分工具由全局允许规则或阻止规则控制，请在高级动作规则中调整。",
+        "noAuthMcpWildcard": "当前服务的通配符也允许今后新增的工具。修改选择后，权限将仅限于勾选的工具。",
         "connectionPermissions": "连接器和 MCP 权限",
         "connectionPermissionsHint": "选择连接、读写级别和可用工具。未选中的连接无法使用。",
         "configure": "配置可用工具",
@@ -820,9 +825,9 @@
         "advancedRules": "高级动作规则（可选）",
         "advancedRulesHint": "仅用于跨连接的特殊允许或阻止规则；普通读写和工具选择无需配置。",
         "customRuleCount": "{{count}} 条自定义规则",
-        "generatedRuleCount": "自动允许 {{count}} 个服务",
-        "generatedRules": "按已选连接自动允许",
-        "generatedRulesHint": "允许规则留空时，保存会按已选连接生成以下规则；添加自定义允许规则后，以自定义规则为准。",
+        "generatedRuleCount": "自动生成 {{count}} 条规则",
+        "generatedRules": "按已选连接和工具生成的规则",
+        "generatedRulesHint": "规则会随勾选项更新。设置自定义允许列表后，以自定义列表为准。",
         "legacyUnrestricted": "旧版：允许所有当前及未来连接",
         "legacyUnrestrictedHint": "该 Token 无法逐连接区分权限。可以继续保留，也可以转换为当前连接全部只读。",
         "convertLegacy": "转换为逐连接只读"

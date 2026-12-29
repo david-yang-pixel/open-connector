@@ -334,7 +334,8 @@ curl -s -X POST "http://localhost:3000/v1/actions/github.get_current_user?alias=
 ```
 
 Persistent runtime tokens may further restrict this selection with `allowedConnections`. An omitted
-or empty list leaves every stored connection available. Entries are the stable, opaque IDs returned
+or empty list leaves every stored connection available. Use `["@none"]` to deny access to all stored
+connections. Otherwise, entries are the stable, opaque IDs returned
 when connections are created or listed. The alias above selects the `work` connection, whose `id`
 must be granted; an unnamed request selects the default connection and requires its ID. Other
 connections return `403 connection_not_allowed` before the credential is loaded. Virtual `no_auth`
@@ -433,11 +434,20 @@ Their `allowedProxies`
 list is empty by default, which denies `/v1/proxy/:service`; add a provider service or `*` only when
 that client needs proxy access. Omit `allowedConnections` or send `[]` on create for unrestricted
 connection access. Updates must send the field so a PUT cannot drop an existing restriction. A
-non-empty list is an exact allowlist of stable, opaque IDs returned by the connection APIs; unnamed
+non-empty list other than `["@none"]` grants exact stable IDs returned by the connection APIs. Unnamed
 requests select the provider's default connection and are denied unless its ID is listed. Virtual
 `no_auth` connections do not require a grant. HTTP, MCP, and proxy callers receive
 `connection_not_allowed` before lookup. Runtime discovery is filtered; `GET /api/connections` and
 Action `agent.md` guides are not.
+
+For registered MCP services that need no credentials, use the **MCP services without authentication**
+section of the token editor. Selecting a service grants its current tools by exact Action ID. Tools
+added by a later sync need a separate selection. Existing service wildcards also cover future tools.
+The editor stores these choices in `allowedActions` and never adds a virtual connection ID. Block
+rules still take precedence. To grant only these tools, clear the credential connections and select
+at least one MCP tool. The editor then sets `allowedConnections` to `["@none"]` with no
+`connectionPermissions`. This denies access to credential connections, including account discovery.
+An empty `allowedConnections` array still means unrestricted connection access.
 
 Programmatic clients should prefer `connectionPermissions`, for example
 `[{"connectionId":"<id>","access":"read"}]`. The access value is the maximum operation risk for

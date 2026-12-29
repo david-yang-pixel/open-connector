@@ -348,6 +348,21 @@ describe("ActionPolicyService", () => {
     }
   });
 
+  it("denies every connection and never resolves the @none rule as an ID", () => {
+    const snapshot = new ActionPolicyService().createSnapshot(undefined, {
+      allowedActions: ["public_mcp.lookup"],
+      blockedActions: [],
+      allowedProxies: [],
+      allowedConnections: ["@none"],
+    });
+    expect(snapshot.evaluate({ id: "public_mcp.lookup" }).allowed).toBe(true);
+    for (const id of [undefined, workConnectionId, "@none"]) {
+      expect(snapshot.evaluateConnection(id, "discovery").allowed).toBe(false);
+      expect(snapshot.evaluateConnection(id, "proxy").allowed).toBe(false);
+      expect(snapshot.evaluateConnection(id, "trigger").allowed).toBe(false);
+    }
+  });
+
   it("matches restricted connections by exact stable IDs", () => {
     const snapshot = new ActionPolicyService().createSnapshot(undefined, {
       allowedActions: ["github.*"],

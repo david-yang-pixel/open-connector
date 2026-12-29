@@ -7,6 +7,7 @@ import type {
 import type { JsonRequestBody } from "./http-utils.ts";
 
 import { Buffer } from "node:buffer";
+import { noConnectionsRule } from "../../core/action-policy.ts";
 import { objectArray, optionalBoolean, requiredRecord, requiredString, requiredStringArray } from "../../core/cast.ts";
 import { HttpRequestError } from "./http-utils.ts";
 
@@ -33,7 +34,7 @@ export function readTokenPolicy(body: JsonRequestBody, allowOmitted = false): To
   if (body.blockedProxies !== undefined) {
     throw invalidInput("Token policy does not support proxy block rules.");
   }
-  return {
+  const policy = {
     allowedActions: readRules(body.allowedActions, "allowedActions", "action", allowOmitted),
     blockedActions: readRules(body.blockedActions, "blockedActions", "action", allowOmitted),
     allowedProxies: readRules(body.allowedProxies, "allowedProxies", "proxy", allowOmitted),
@@ -41,6 +42,13 @@ export function readTokenPolicy(body: JsonRequestBody, allowOmitted = false): To
     allowedConnections: readConnectionIds(body.allowedConnections, "allowedConnections", allowOmitted),
     connectionPermissions: readConnectionPermissions(body.connectionPermissions),
   };
+  if (
+    policy.allowedConnections.includes(noConnectionsRule) &&
+    (policy.allowedConnections.length > 1 || policy.connectionPermissions.length > 0)
+  ) {
+    throw invalidInput("Use @none alone in allowedConnections without any connection permissions.");
+  }
+  return policy;
 }
 
 function readConnectionPermissions(value: unknown): ConnectionPermissionGrant[] {
@@ -53,6 +61,7 @@ function readConnectionPermissions(value: unknown): ConnectionPermissionGrant[] 
   const seen = new Set<string>();
   for (const item of items) {
     const connectionId = requiredString(item.connectionId, "connectionPermissions.connectionId", invalidInput);
+    if (connectionId === noConnectionsRule) throw invalidInput("@none is not a connection ID.");
     if (Buffer.byteLength(connectionId, "utf8") > policyRuleMaxBytes) {
       throw invalidInput(`connectionPermissions connection IDs must not exceed ${policyRuleMaxBytes} UTF-8 bytes.`);
     }
