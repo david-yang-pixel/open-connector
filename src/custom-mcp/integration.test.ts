@@ -527,6 +527,65 @@ it.each(["anyOf", "oneOf"])(
   },
 );
 
+it.each([
+  { keyword: "dependentRequired", dependency: ["confirmOperation"] },
+  { keyword: "dependentSchemas", dependency: { $ref: "#/$defs/approval" } },
+  { keyword: "dependencies", dependency: ["confirmOperation"] },
+  { keyword: "dependencies", dependency: { required: ["confirmOperation"] } },
+])("reserves a remote confirmation field introduced by $keyword (case %#)", async ({ keyword, dependency }) => {
+  const app = await createApp();
+  tools[0].annotations = { destructiveHint: false };
+  tools[0].inputSchema = {
+    type: "object",
+    allOf: [{ properties: { kind: { type: "string" } } }],
+    required: ["query"],
+    $defs: { approval: { properties: { confirmOperation: { type: "boolean" } }, required: ["confirmOperation"] } },
+    [keyword]: { kind: dependency },
+  };
+  const record = await add(app);
+  const action = record.actions[0];
+  expect(action.inputSchema.required).toEqual(["query", "_confirmOperation"]);
+  expect(action.inputSchema.properties).toMatchObject({
+    kind: { type: "string" },
+    confirmOperation: {},
+    _confirmOperation: { const: "write" },
+  });
+  const call = (input: unknown) => request(app, `/v1/actions/${action.id}`, "POST", { input }, "runtime");
+  const plain = { query: "books" };
+  const remote = { ...plain, kind: "update", confirmOperation: true };
+  expect((await call(remote)).status).toBe(400);
+  expect((await call({ ...plain, kind: "update", _confirmOperation: "write" })).status).toBe(400);
+  expect((await call({ ...plain, _confirmOperation: "write" })).status).toBe(200);
+  expect((await call({ ...remote, _confirmOperation: "write" })).status).toBe(200);
+  expect(remoteInputs).toEqual([plain, remote]);
+});
+
+it("reserves dependency triggers and nested dependency fields before naming pagination controls", async () => {
+  const app = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    required: ["kind"],
+    dependentSchemas: { kind: { dependentRequired: { pagination: ["_pagination"] } } },
+  };
+  toolResult = () => ({ content: [], structuredContent: { items: [] } });
+  const record = await add(app);
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: {
+      paginationRules: { find_items: { mode: "page", requestPageField: "page", responseItemsPath: "items" } },
+    },
+  });
+  const schema = (await patch.json()).actions[0].inputSchema;
+  expect(schema.required).toEqual(["kind"]);
+  expect(schema.properties).toHaveProperty("__pagination");
+  const remote = { kind: "list", pagination: "upstream", _pagination: 2 };
+  const input = { ...remote, __pagination: { mode: "single" } };
+  const response = await request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+  expect(response.status).toBe(200);
+  expect(remoteInputs).toEqual([{ ...remote, page: 1 }]);
+});
+
 it("reserves a pagination field declared by just one alternative", async () => {
   const app = await createApp();
   tools[0].inputSchema = {

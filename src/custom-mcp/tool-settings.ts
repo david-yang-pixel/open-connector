@@ -3,7 +3,7 @@ import type { CustomMcpRecord, McpExecutionOptions } from "./definition.ts";
 import type { CustomMcpPaginationRule } from "./pagination.ts";
 
 import { dereference, initialBaseURI } from "@cfworker/json-schema";
-import { looseArray, optionalRecord, optionalString, recordOrEmpty } from "../core/cast.ts";
+import { looseArray, optionalRecord, optionalString, optionalStringArray, recordOrEmpty } from "../core/cast.ts";
 import { jsonSchema as s, readSchemaProperties, readSchemaRequired } from "../core/json-schema.ts";
 import { paginationPositionField } from "./pagination.ts";
 
@@ -33,6 +33,7 @@ function setting<T>(values: Record<string, T> | undefined, name: string): T | un
 function controlSchema(remote: JsonSchema): JsonSchema {
   const properties = new Map<string, JsonSchema>();
   const required = new Set<string>();
+  const conditionalNames = new Set<string>();
   let references: ReturnType<typeof dereference> | undefined;
   const alternatives = new Set<JsonSchema>();
   function visit(pending: Set<JsonSchema>, conditional: boolean): void {
@@ -40,11 +41,24 @@ function controlSchema(remote: JsonSchema): JsonSchema {
       // Alternatives reserve names, but only the original schema can decide which
       // branch's types and required fields apply to the remote request.
       for (const [key, field] of Object.entries(readSchemaProperties(schema))) {
-        if (!properties.has(key)) properties.set(key, conditional ? {} : field);
+        if (conditional) conditionalNames.add(key);
+        else if (!properties.has(key)) properties.set(key, field);
       }
-      for (const key of readSchemaRequired(schema)) {
-        if (!conditional) required.add(key);
-        else if (!properties.has(key)) properties.set(key, {});
+      const requiredNames = conditional ? conditionalNames : required;
+      for (const key of readSchemaRequired(schema)) requiredNames.add(key);
+
+      // Reserve both sides of a dependency. The older dependencies keyword accepts
+      // either a list of names or a schema applied to the same input object.
+      for (const dependencies of [schema.dependentRequired, schema.dependentSchemas, schema.dependencies]) {
+        for (const [trigger, dependency] of Object.entries(recordOrEmpty(dependencies))) {
+          conditionalNames.add(trigger);
+          const member = optionalRecord(dependency);
+          if (member) {
+            alternatives.add(member);
+          } else {
+            for (const key of optionalStringArray(dependency) ?? []) conditionalNames.add(key);
+          }
+        }
       }
       for (const branch of looseArray(schema.allOf)) {
         const member = optionalRecord(branch);
@@ -70,6 +84,9 @@ function controlSchema(remote: JsonSchema): JsonSchema {
   }
   visit(new Set([remote]), false);
   visit(alternatives, true);
+  for (const key of conditionalNames) {
+    if (!properties.has(key)) properties.set(key, {});
+  }
   const schema: JsonSchema = { type: "object", properties: Object.fromEntries(properties) };
   if (required.size) schema.required = [...required];
   for (const key of ["$schema", "$id", "id", "$defs", "definitions", "title", "description"]) {
