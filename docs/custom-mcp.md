@@ -20,7 +20,9 @@ Connection secrets and OAuth client configuration use the existing secret codec.
 
 OpenConnector rejects tool definitions and results that echo a configured header credential or OAuth access token. A rejected discovery leaves the last successful tool list in place.
 
-Before returning content or writing transit files, OpenConnector checks each page and the combined result. It checks consecutive text blocks, embedded resource text, and JSON property names and string values in traversal order. For text and embedded resources it also checks one layer of decoded JSON, including quoted strings. For images, audio and embedded binary resources it checks the decoded bytes, including across block boundaries.
+Before returning content or writing transit files, OpenConnector checks each page and the combined result. It checks consecutive text blocks, embedded resource text, JSON property names and string values, including one layer of JSON decoded from text blocks. It also checks the decoded bytes of images, audio and embedded files. A credential split between media and fields such as structured results or metadata is rejected regardless of field order.
+
+Only connect to MCP servers you trust with the configured credentials. These checks help prevent accidental echoes. They cannot prevent a server that receives a credential from deliberately disclosing it.
 
 ## Tool discovery
 

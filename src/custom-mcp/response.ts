@@ -4,34 +4,44 @@ import type { CallToolResult } from "@modelcontextprotocol/client";
 import { Buffer } from "node:buffer";
 import { optionalInteger, optionalRawString, optionalRecord, optionalString } from "../core/cast.ts";
 import { ProviderRequestError, providerResponseError } from "../providers/provider-runtime.ts";
+import { McpCredentialFragments } from "./credential-fragments.ts";
 
 /** Check parsed strings and object keys before any remote content is forwarded, logged or stored. */
 export function containsMcpCredential(value: unknown, tokens: readonly string[]): boolean {
   if (!tokens.length) return false;
-  const scanRaw = createCredentialScanner(tokens);
+  const content = optionalRecord(value)?.content;
+  const blocks = Array.isArray(content) ? content : [];
+  const envelopes = new Map<unknown, string | undefined>([[value, undefined]]);
+  const fragments = tokens.filter(Boolean).map((token) => new McpCredentialFragments(token));
+
+  for (const item of blocks) {
+    const block = optionalRecord(item);
+    if (!block) continue;
+    const inline = block.type === "image" || block.type === "audio";
+    const resource = block.type === "resource" ? optionalRecord(block.resource) : undefined;
+    envelopes.set(block, inline ? "data" : undefined);
+    if (resource) envelopes.set(resource, "blob");
+    const encoded = optionalRawString(inline ? block.data : resource?.blob);
+    if (!encoded) continue;
+    const bytes = decodeMcpMedia(encoded, String(block.type));
+    if (fragments.some((parts) => parts.scanMedia(bytes))) return true;
+  }
+
+  // The same result-wide matches span fields, JSON in text and decoded media.
+  // Skip cross-field work entirely when no binary fragment matches a credential.
+  const mixed = fragments.filter((parts) => parts.hasMedia);
+  const scanRaw = createCredentialScanner(tokens, mixed, envelopes);
   if (scanRaw(value)) return true;
 
-  const content = optionalRecord(value)?.content;
-  if (!Array.isArray(content)) return false;
-  // Treat decoded JSON and ordinary text as one stream across MCP blocks.
-  // Decode one layer only and keep the original blocks intact for forwarding.
-  const scanDecoded = createCredentialScanner(tokens);
-  const scanBytes = content.some((item) => optionalRecord(item)?.type !== "text")
-    ? createMediaCredentialScanner(tokens)
-    : undefined;
-  for (const item of content) {
+  const scanDecoded = createCredentialScanner(tokens, mixed);
+  for (const item of blocks) {
     const block = optionalRecord(item);
-    const resource = block?.type === "resource" ? optionalRecord(block.resource) : undefined;
-    const encoded = optionalRawString(block?.type === "image" || block?.type === "audio" ? block.data : resource?.blob);
-    if (encoded && scanBytes?.(decodeMcpMedia(encoded, String(block?.type)))) return true;
-
-    const text = optionalRawString(resource?.text ?? block?.text);
+    const text = optionalRawString(block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text);
     if (!text) continue;
     const payload = parseMcpJsonContent(text);
     if (scanDecoded(payload === undefined ? text : payload)) return true;
-    if (scanBytes?.(Buffer.from(optionalRawString(payload) ?? text))) return true;
   }
-  return false;
+  return mixed.some((parts) => parts.matches());
 }
 
 /** Use the same bytes for credential checks and transit file uploads. */
@@ -43,23 +53,6 @@ export function decodeMcpMedia(value: string, type: string): Buffer<ArrayBuffer>
   }
 }
 
-function createMediaCredentialScanner(tokens: readonly string[]): (bytes: Buffer) => boolean {
-  const credentials = tokens.filter(Boolean).map((token) => Buffer.from(token));
-  const matches = (bytes: Buffer): boolean => credentials.some((token) => bytes.includes(token));
-  const overlap = Math.max(0, ...credentials.map((token) => token.length - 1));
-  let tail = Buffer.alloc(0);
-  return (bytes) => {
-    if (matches(bytes)) return true;
-    if (!overlap || !bytes.length) return false;
-    // A credential can span blocks, even in the middle of a UTF-8 character.
-    // Copy only the suffix so a small tail never retains a large attachment.
-    const boundary = Buffer.concat([tail, bytes.subarray(0, overlap)]);
-    if (tail.length && matches(boundary)) return true;
-    tail = Buffer.from((bytes.length >= overlap ? bytes : boundary).subarray(-overlap));
-    return false;
-  };
-}
-
 function parseMcpJsonContent(text: string): unknown {
   try {
     return JSON.parse(text);
@@ -68,7 +61,11 @@ function parseMcpJsonContent(text: string): unknown {
   }
 }
 
-function createCredentialScanner(tokens: readonly string[]): (entry: unknown) => boolean {
+function createCredentialScanner(
+  tokens: readonly string[],
+  fragments: readonly McpCredentialFragments[],
+  envelopes?: ReadonlyMap<unknown, string | undefined>,
+): (entry: unknown) => boolean {
   const overlap = Math.max(...tokens.map((token) => token.length)) - 1;
   const matches = (text: string): boolean => tokens.some((token) => token.length > 0 && text.includes(token));
 
@@ -88,13 +85,28 @@ function createCredentialScanner(tokens: readonly string[]): (entry: unknown) =>
   const acrossFields = boundaryScanner();
   const acrossValues = boundaryScanner();
   const acrossKeys = boundaryScanner();
-  function scan(entry: unknown): boolean {
-    if (typeof entry === "string") return matches(entry) || acrossFields(entry) || acrossValues(entry);
+  function scanField(text: string, includeFragment: boolean): boolean {
+    if (matches(text) || acrossFields(text)) return true;
+    if (includeFragment && fragments.length) {
+      const bytes = Buffer.from(text);
+      for (const parts of fragments) parts.addField(bytes);
+    }
+    return false;
+  }
+
+  function scan(entry: unknown, includeFragment = true): boolean {
+    if (typeof entry === "string") return scanField(entry, includeFragment) || acrossValues(entry);
     if (!entry || typeof entry !== "object") return false;
     if (!Array.isArray(entry)) {
-      return Object.entries(entry).some(
-        ([key, child]) => matches(key) || acrossFields(key) || acrossKeys(key) || scan(child),
-      );
+      // Check wire names and base64 literally, but do not count framing or the
+      // encoded copy of the same bytes as additional pieces of a credential.
+      const envelope = envelopes?.has(entry);
+      const binaryField = envelopes?.get(entry);
+      for (const [key, child] of Object.entries(entry)) {
+        if (scanField(key, !envelope) || acrossKeys(key)) return true;
+        if (scan(child, key !== binaryField)) return true;
+      }
+      return false;
     }
 
     // Media and block metadata can separate adjacent pieces of visible text.
