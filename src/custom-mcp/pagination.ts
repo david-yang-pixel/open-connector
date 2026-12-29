@@ -240,6 +240,13 @@ export function prepareCustomMcpPaginationArguments(input: CustomMcpPaginationAr
   return applyPaginationArguments(input.arguments, input.rule, initial.value, control.pageSize);
 }
 
+/** The remote field set by a starting position or a continuation cursor. */
+export function paginationPositionField(rule: CustomMcpPaginationRule): string {
+  if (rule.mode === "cursor") return rule.requestCursorField!;
+  if (rule.mode === "page") return rule.requestPageField!;
+  return rule.requestOffsetField!;
+}
+
 function initialPaginationState(
   toolName: string,
   rule: CustomMcpPaginationRule,
@@ -254,12 +261,8 @@ function initialPaginationState(
     }
     return { value: cursor.value, consumed: cursor.consumed };
   }
-  const value =
-    rule.mode === "cursor"
-      ? args[rule.requestCursorField!]
-      : rule.mode === "page"
-        ? (args[rule.requestPageField!] ?? 1)
-        : (args[rule.requestOffsetField!] ?? 0);
+  const position = args[paginationPositionField(rule)];
+  const value = rule.mode === "cursor" ? position : (position ?? (rule.mode === "page" ? 1 : 0));
   const numericValue = Number(value);
   const consumed =
     rule.mode === "offset" && Number.isSafeInteger(numericValue)
@@ -277,14 +280,9 @@ function applyPaginationArguments(
   pageSize: number | undefined,
 ): Record<string, unknown> {
   const result = { ...input };
-  if (rule.mode === "cursor") {
-    if (value === undefined || value === null || value === "") delete result[rule.requestCursorField!];
-    else result[rule.requestCursorField!] = value;
-  } else if (rule.mode === "offset") {
-    result[rule.requestOffsetField!] = value;
-  } else {
-    result[rule.requestPageField!] = value;
-  }
+  const position = paginationPositionField(rule);
+  if (rule.mode === "cursor" && (value === undefined || value === null || value === "")) delete result[position];
+  else result[position] = value;
   if (pageSize !== undefined && rule.requestLimitField) result[rule.requestLimitField] = pageSize;
   return result;
 }

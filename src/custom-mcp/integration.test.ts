@@ -179,6 +179,7 @@ it("publishes pagination controls without changing the remote schema and resumes
   tools[0].inputSchema = {
     type: "object",
     properties: { cursor: { type: "integer" }, limit: { type: "integer", maximum: 2 } },
+    required: ["cursor", "limit"],
     additionalProperties: false,
   };
   toolResult = ({ cursor, limit }) => {
@@ -217,6 +218,7 @@ it("publishes pagination controls without changing the remote schema and resumes
   expect(stored.actions[0].inputSchema).toEqual(tools[0].inputSchema);
   const call = (pagination: unknown) =>
     request(second, `/v1/actions/${record.service}.find_items`, "POST", { input: { pagination } }, "runtime");
+  expect((await call({})).status).toBe(400);
   const first = await (await call({ mode: "all", pageSize: 2, maxPages: 4 })).json();
   const key = "io.oomol.open-connector/pagination";
   expect(first).toMatchObject({
@@ -234,6 +236,43 @@ it("publishes pagination controls without changing the remote schema and resumes
   const reset = await (await request(app, path, "PATCH", { ...update, executionOptions: null })).json();
   expect(reset.actions[0].inputSchema).toEqual(tools[0].inputSchema);
   expect(reset.executionOptions).toBeUndefined();
+});
+
+it("resumes a required remote cursor and validates subsequent cursors before dispatch", async () => {
+  const app = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    properties: { after: { type: "string", enum: ["start", "second"] } },
+    required: ["after"],
+    additionalProperties: false,
+  };
+  toolResult = ({ after }) => ({
+    content: [],
+    structuredContent: { items: [after], next: after === "start" ? "second" : "invalid" },
+  });
+  const record = await add(app);
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: {
+      paginationRules: {
+        find_items: {
+          mode: "cursor",
+          requestCursorField: "after",
+          responseNextCursorPath: "next",
+          responseItemsPath: "items",
+        },
+      },
+    },
+  });
+  expect(patch.status).toBe(200);
+  const call = (input: unknown) => request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+  expect((await call({})).status).toBe(400);
+  const first = await (await call({ after: "start" })).json();
+  const cursor = first.data["io.oomol.open-connector/pagination"].nextCursor;
+  expect((await call({ pagination: { cursor } })).status).toBe(200);
+  expect((await call({ pagination: { cursor, mode: "all" } })).status).toBe(400);
+  expect(remoteInputs).toEqual([{ after: "start" }, { after: "second" }, { after: "second" }]);
 });
 
 it("requires explicit confirmation for unannotated and mutating tools and removes only local controls", async () => {
@@ -276,6 +315,112 @@ it("requires explicit confirmation for unannotated and mutating tools and remove
   });
   const cleared = await (await request(app, url, "PATCH", { ...updates, executionOptions: null })).json();
   expect(cleared.actions).toEqual(record.actions);
+});
+
+const closedQuery = {
+  type: "object",
+  properties: { query: { type: "string", minLength: 2 } },
+  required: ["query"],
+  additionalProperties: false,
+};
+
+it.each([
+  { kind: "allOf", schema: { allOf: [closedQuery] } },
+  { kind: "local reference", schema: { $defs: { request: closedQuery }, $ref: "#/$defs/request" } },
+  { kind: "property names", schema: { properties: closedQuery.properties, propertyNames: { pattern: "^query$" } } },
+  {
+    kind: "pattern properties",
+    schema: { properties: closedQuery.properties, patternProperties: { "^confirm": { type: "boolean" } } },
+  },
+])("validates local confirmation separately from remote $kind constraints", async ({ schema }) => {
+  const app = await createApp();
+  tools[0].annotations = { destructiveHint: false };
+  tools[0].inputSchema = { type: "object", ...schema };
+  const record = await add(app);
+  const call = (input: unknown) => request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+  expect((await call({ query: "books" })).status).toBe(400);
+  unavailable = true;
+  expect((await call({ query: "x", confirmOperation: "write" })).status).toBe(400);
+  expect((await call({ query: "books", confirmOperation: "write", confirmExtra: 1 })).status).toBe(400);
+  unavailable = false;
+  expect((await call({ query: "books", confirmOperation: "write" })).status).toBe(200);
+  expect(remoteInputs).toEqual([{ query: "books" }]);
+});
+
+it("keeps a remote confirmation field inside a referenced object separate from local intent", async () => {
+  const app = await createApp();
+  tools[0].annotations = { destructiveHint: false };
+  tools[0].inputSchema = {
+    type: "object",
+    $defs: {
+      request: {
+        ...closedQuery,
+        properties: { ...closedQuery.properties, confirmOperation: { type: "boolean" } },
+        required: ["query", "confirmOperation"],
+      },
+    },
+    $ref: "#/$defs/request",
+  };
+  const record = await add(app);
+  expect(record.actions[0].inputSchema.properties).toMatchObject({
+    confirmOperation: { type: "boolean" },
+    _confirmOperation: { const: "write" },
+  });
+  const remote = { query: "books", confirmOperation: true };
+  const response = await request(
+    app,
+    `/v1/actions/${record.actions[0].id}`,
+    "POST",
+    { input: { ...remote, _confirmOperation: "write" } },
+    "runtime",
+  );
+  expect(response.status).toBe(200);
+  expect(remoteInputs).toEqual([remote]);
+});
+
+it("validates generated page arguments against a closed remote branch without forwarding the pagination control", async () => {
+  const app = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    allOf: [
+      {
+        ...closedQuery,
+        properties: { ...closedQuery.properties, page: { type: "integer" }, limit: { type: "integer", maximum: 2 } },
+        required: ["query", "page", "limit"],
+      },
+    ],
+  };
+  toolResult = () => ({ content: [], structuredContent: { items: ["item"], total: 1 } });
+  const record = await add(app);
+  const executionOptions = {
+    paginationRules: {
+      find_items: {
+        mode: "page",
+        requestPageField: "page",
+        requestLimitField: "limit",
+        responseItemsPath: "items",
+        responseTotalPath: "total",
+      },
+    },
+  };
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions,
+  });
+  expect(patch.status).toBe(200);
+  expect((await patch.json()).actions[0].inputSchema.required).toEqual(["query"]);
+  const call = (pageSize: number) =>
+    request(
+      app,
+      `/v1/actions/${record.actions[0].id}`,
+      "POST",
+      { input: { query: "books", pagination: { mode: "all", pageSize } } },
+      "runtime",
+    );
+  expect((await call(3)).status).toBe(400);
+  expect((await call(2)).status).toBe(200);
+  expect(remoteInputs).toEqual([{ query: "books", page: 1, limit: 2 }]);
 });
 
 it("rejects pagination before dispatch if a resync changes a read tool into a write", async () => {

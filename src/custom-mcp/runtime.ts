@@ -16,7 +16,11 @@ import {
 } from "../providers/provider-runtime.ts";
 import { requireMcpConfirmation } from "./confirmation.ts";
 import { defaultInlineResultMaxBytes, defaultRequestTimeoutMs } from "./limits.ts";
-import { callPaginatedCustomMcpTool, readCustomMcpPaginationControl } from "./pagination.ts";
+import {
+  callPaginatedCustomMcpTool,
+  prepareCustomMcpPaginationArguments,
+  readCustomMcpPaginationControl,
+} from "./pagination.ts";
 import { assertCustomMcpResult } from "./response.ts";
 import { processCustomMcpResult } from "./result.ts";
 import { mcpToolSettings } from "./tool-settings.ts";
@@ -122,14 +126,21 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
       const control = settings.pagination ? readCustomMcpPaginationControl(args[settings.pagination]) : undefined;
       if (control && !settings.rule) throw providerInputError("Pagination requires a read-only tool.");
       if (settings.pagination) delete args[settings.pagination];
+      const toolName = action.name;
+      const pagination = settings.rule ? { toolName, arguments: args, rule: settings.rule, control } : undefined;
+      function validateRemoteArgs(remoteArgs: Record<string, unknown>): void {
+        if (!validateActionInput(action, remoteArgs).valid)
+          throw providerInputError(`Arguments do not match the remote schema for ${action.id}.`);
+      }
+      // Reject invalid remote fields before opening a session or refreshing credentials.
+      if (pagination) validateRemoteArgs(prepareCustomMcpPaginationArguments(pagination));
+      else if (settings.confirmation) validateRemoteArgs(args);
       const credential = await context.getCredential(record.service);
       const options = mcpConnectionOptions(record, credential, context.signal);
-      const toolName = action.name;
       const result = await withMcpToolClient(options, async (client) => {
         let totalBytes = 0;
         const call = async (remoteArgs: Record<string, unknown>) => {
-          if ((settings.confirmation || settings.rule) && !validateActionInput(action, remoteArgs).valid)
-            throw providerInputError(`Arguments do not match the remote schema for ${action.id}.`);
+          if (pagination) validateRemoteArgs(remoteArgs);
           const page = await requestMcpTool(client, {
             toolName,
             arguments: remoteArgs,
@@ -145,9 +156,7 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
           }
           return page;
         };
-        return settings.rule
-          ? callPaginatedCustomMcpTool({ toolName, arguments: args, rule: settings.rule, control, call })
-          : call(args);
+        return pagination ? callPaginatedCustomMcpTool({ ...pagination, call }) : call(args);
       });
       // Ordinary JSON keeps the native action envelope. Only media and large results need MCP content forwarding.
       const forward =
