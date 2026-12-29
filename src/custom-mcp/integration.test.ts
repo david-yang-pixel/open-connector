@@ -831,6 +831,55 @@ it("rejects echoed header credentials before forwarding results, reporting error
   }
 });
 
+it.each(["text", "resource", "multiple blocks", "oversized text"])(
+  "checks decoded JSON string credentials in %s before forwarding or storage",
+  async (kind) => {
+    const app = await createApp();
+    const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+    const token = 'fixture-"quoted"-path\\private';
+    const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+      authType: "custom_credential",
+      connectionName: "default",
+      values: { "X-Private": token },
+    });
+    expect(saved.status).toBe(200);
+    const call = () =>
+      request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
+    const image = { type: "image", mimeType: "image/png", data: "YQ==" };
+    const text = (value: string) => ({ type: "text", text: `  ${JSON.stringify(value)}\n` });
+    const resource = (value: string) => ({
+      type: "resource",
+      resource: { uri: "urn:fixture:result", text: JSON.stringify(value) },
+    });
+    const structuredContent = { caption: "safe" };
+    const content = [text('a "public" string'), image, resource("public\\path"), { type: "text", text: '"unfinished' }];
+    toolResult = () => ({ content, structuredContent });
+    expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
+    toolResult = () => {
+      switch (kind) {
+        case "resource":
+          return { content: [resource(token)], structuredContent };
+        case "multiple blocks":
+          return { content: [text(token.slice(0, 16)), image, resource(token.slice(16))], structuredContent };
+        case "oversized text":
+          return { content: [text("x".repeat(270000) + token)], structuredContent };
+        default:
+          return { content: [image, text(token)], structuredContent };
+      }
+    };
+    const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+    try {
+      const failure = await (await call()).json();
+      expect(create).not.toHaveBeenCalled();
+      expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+      expect(JSON.stringify(failure)).not.toContain("fixture-");
+      expect(JSON.stringify(failure)).not.toContain("private");
+    } finally {
+      create.mockRestore();
+    }
+  },
+);
+
 it.each([
   "text",
   "resource",

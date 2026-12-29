@@ -7,23 +7,25 @@ import { ProviderRequestError, providerResponseError } from "../providers/provid
 /** Check parsed strings and object keys before any remote content is forwarded, logged or stored. */
 export function containsMcpCredential(value: unknown, tokens: readonly string[]): boolean {
   if (!tokens.length) return false;
-  if (containsCredentialInFields(value, tokens)) return true;
+  const scanRaw = createCredentialScanner(tokens);
+  if (scanRaw(value)) return true;
 
-  // Tools may supply their structured result as JSON text. Inspect one layer
-  // of MCP content without recursively decoding arbitrary nested strings.
   const content = optionalRecord(value)?.content;
   if (!Array.isArray(content)) return false;
+  // Treat decoded JSON and ordinary text as one stream across MCP blocks.
+  // Decode one layer only and keep the original blocks intact for forwarding.
+  const scanDecoded = createCredentialScanner(tokens);
   for (const item of content) {
     const block = optionalRecord(item);
-    const text = block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text;
-    const payload = parseMcpJsonContent(optionalRawString(text));
-    if (payload !== undefined && containsCredentialInFields(payload, tokens)) return true;
+    const text = optionalRawString(block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text);
+    if (!text) continue;
+    const payload = parseMcpJsonContent(text);
+    if (scanDecoded(payload === undefined ? text : payload)) return true;
   }
   return false;
 }
 
-function parseMcpJsonContent(text: string | undefined): unknown {
-  if (!text || !/^\s*(?:\{|\[)/.test(text)) return undefined;
+function parseMcpJsonContent(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -31,7 +33,7 @@ function parseMcpJsonContent(text: string | undefined): unknown {
   }
 }
 
-function containsCredentialInFields(value: unknown, tokens: readonly string[]): boolean {
+function createCredentialScanner(tokens: readonly string[]): (entry: unknown) => boolean {
   const overlap = Math.max(...tokens.map((token) => token.length)) - 1;
   const matches = (text: string): boolean => tokens.some((token) => token.length > 0 && text.includes(token));
 
@@ -73,7 +75,7 @@ function containsCredentialInFields(value: unknown, tokens: readonly string[]): 
     }
     return false;
   }
-  return scan(value);
+  return scan;
 }
 
 export function assertNoMcpCredentialEcho(value: unknown, tokens: readonly string[]): void {
