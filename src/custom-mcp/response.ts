@@ -1,6 +1,7 @@
 import type { ActionOperationType } from "../core/types.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
+import { Buffer } from "node:buffer";
 import { optionalInteger, optionalRawString, optionalRecord, optionalString } from "../core/cast.ts";
 import { ProviderRequestError, providerResponseError } from "../providers/provider-runtime.ts";
 
@@ -15,14 +16,48 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
   // Treat decoded JSON and ordinary text as one stream across MCP blocks.
   // Decode one layer only and keep the original blocks intact for forwarding.
   const scanDecoded = createCredentialScanner(tokens);
+  const scanBytes = content.some((item) => optionalRecord(item)?.type !== "text")
+    ? createMediaCredentialScanner(tokens)
+    : undefined;
   for (const item of content) {
     const block = optionalRecord(item);
-    const text = optionalRawString(block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text);
+    const resource = block?.type === "resource" ? optionalRecord(block.resource) : undefined;
+    const encoded = optionalRawString(block?.type === "image" || block?.type === "audio" ? block.data : resource?.blob);
+    if (encoded && scanBytes?.(decodeMcpMedia(encoded, String(block?.type)))) return true;
+
+    const text = optionalRawString(resource?.text ?? block?.text);
     if (!text) continue;
     const payload = parseMcpJsonContent(text);
     if (scanDecoded(payload === undefined ? text : payload)) return true;
+    if (scanBytes?.(Buffer.from(optionalRawString(payload) ?? text))) return true;
   }
   return false;
+}
+
+/** Use the same bytes for credential checks and transit file uploads. */
+export function decodeMcpMedia(value: string, type: string): Buffer<ArrayBuffer> {
+  try {
+    return Buffer.from(value, "base64");
+  } catch {
+    throw providerResponseError(`Remote MCP returned invalid base64 ${type} content.`);
+  }
+}
+
+function createMediaCredentialScanner(tokens: readonly string[]): (bytes: Buffer) => boolean {
+  const credentials = tokens.filter(Boolean).map((token) => Buffer.from(token));
+  const matches = (bytes: Buffer): boolean => credentials.some((token) => bytes.includes(token));
+  const overlap = Math.max(0, ...credentials.map((token) => token.length - 1));
+  let tail = Buffer.alloc(0);
+  return (bytes) => {
+    if (matches(bytes)) return true;
+    if (!overlap || !bytes.length) return false;
+    // A credential can span blocks, even in the middle of a UTF-8 character.
+    // Copy only the suffix so a small tail never retains a large attachment.
+    const boundary = Buffer.concat([tail, bytes.subarray(0, overlap)]);
+    if (tail.length && matches(boundary)) return true;
+    tail = Buffer.from((bytes.length >= overlap ? bytes : boundary).subarray(-overlap));
+    return false;
+  };
 }
 
 function parseMcpJsonContent(text: string): unknown {

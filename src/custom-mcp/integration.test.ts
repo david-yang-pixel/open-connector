@@ -831,6 +831,54 @@ it("rejects echoed header credentials before forwarding results, reporting error
   }
 });
 
+it.each(["image", "audio", "blob", "oversized blob", "later block", "split media", "text and media"])(
+  "checks decoded %s for credential echoes before forwarding or storing any block",
+  async (kind) => {
+    const app = await createApp();
+    const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+    const token = "fixture-media-credential";
+    const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+      authType: "custom_credential",
+      connectionName: "default",
+      values: { "X-Private": token },
+    });
+    expect(saved.status).toBe(200);
+    const call = () =>
+      request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
+    const image = (data: string) => ({ type: "image", mimeType: "image/png", data });
+    const audio = (data: string) => ({ type: "audio", mimeType: "audio/wav", data });
+    const resource = (blob: string) => ({ type: "resource", resource: { uri: "urn:fixture:attachment", blob } });
+    const binary = (value: string, padding = 3) =>
+      Buffer.concat([Buffer.alloc(padding, 0xff), Buffer.from(value), Buffer.from([0, 0xfe])]).toString("base64");
+    const structuredContent = { caption: "safe" };
+    const content = [image(binary("public")), audio(binary("clip")), resource(binary("attachment"))];
+    toolResult = () => ({ content, structuredContent });
+    expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
+    const first = token.slice(0, 10);
+    const last = Buffer.from(token.slice(10)).toString("base64");
+    const cases: Record<string, () => unknown[]> = {
+      image: () => [image(binary(token))],
+      audio: () => [audio(binary(token))],
+      blob: () => [resource(binary(token))],
+      "oversized blob": () => [resource(binary(token, 270000))],
+      "later block": () => [image(binary("public", 270000)), audio(binary(token))],
+      "split media": () => [image(Buffer.from(first).toString("base64")), resource(last)],
+      "text and media": () => [{ type: "text", text: first }, audio(last)],
+    };
+    toolResult = () => ({ content: cases[kind](), structuredContent });
+    const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+    try {
+      const failure = await (await call()).json();
+      expect(create).not.toHaveBeenCalled();
+      expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+      expect(JSON.stringify(failure)).not.toContain(first);
+      expect(JSON.stringify(failure)).not.toContain(last);
+    } finally {
+      create.mockRestore();
+    }
+  },
+);
+
 it.each(["text", "resource", "multiple blocks", "oversized text"])(
   "checks decoded JSON string credentials in %s before forwarding or storage",
   async (kind) => {
