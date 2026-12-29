@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 
-type DecodedSource = "media" | "uri" | "path" | "queryName" | "queryValue";
+type DecodedSource = "media" | "base64" | "uri" | "path" | "queryName" | "queryValue";
 type FragmentSource = "field" | DecodedSource;
 type Ranges = Map<number, Set<number>>;
 

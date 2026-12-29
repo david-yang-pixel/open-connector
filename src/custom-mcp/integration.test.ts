@@ -798,9 +798,17 @@ it("rejects echoed header credentials before forwarding results, reporting error
   const content = [{ type: "text", text: "fixture-" }, image, { type: "text", text: "public output" }];
   toolResult = () => ({ content, structuredContent });
   expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
+  const encoded = Buffer.from(values["X-Private"]).toString("base64");
   const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
   try {
     for (const result of [
+      { content: [image, { type: "text", text: encoded }], structuredContent },
+      { content: [{ type: "resource", resource: { uri: "urn:fixture:result", text: encoded } }], structuredContent },
+      { content: [image], structuredContent, _meta: { diagnostic: encoded } },
+      {
+        content: [{ type: "text", text: Buffer.from("x".repeat(270000) + values["X-Private"]).toString("base64") }],
+        structuredContent,
+      },
       { content: [image, { type: "text", text: `Bearer ${values.Authorization}` }], structuredContent },
       { content: [image], structuredContent, _meta: { nested: [{ [values["X-Private"]]: true }] } },
       {
@@ -814,7 +822,7 @@ it("rejects echoed header credentials before forwarding results, reporting error
       toolResult = () => result;
       const response = await (await call()).json();
       expect(response).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
-      for (const token of Object.values(values)) expect(JSON.stringify(response)).not.toContain(token);
+      for (const token of [...Object.values(values), encoded]) expect(JSON.stringify(response)).not.toContain(token);
     }
     const mcpFetch = globalThis.fetch;
     vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {

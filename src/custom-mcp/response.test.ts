@@ -43,6 +43,36 @@ it("does not decode a literal plus in a resource path as a space", () => {
   expect(containsMcpCredential({ content }, ["fixture+path/key"])).toBe(true);
 });
 
+it.each(["base64", "base64url"] as const)("checks %s in ordinary text, JSON and metadata", (encoding) => {
+  const token = "sample>?-fixture+42";
+  const encoded = Buffer.from(token).toString(encoding);
+  const text = (value: string) => ({ type: "text", text: value });
+  const media = image("public");
+  const content = [media, text(encoded)];
+  expect(containsMcpCredential({ content, structuredContent: { caption: "ok" } }, [token])).toBe(true);
+  expect(containsMcpCredential({ content: [text(JSON.stringify({ value: encoded }))] }, [token])).toBe(true);
+  expect(containsMcpCredential({ _meta: { nested: [encoded] } }, [token])).toBe(true);
+  expect(containsMcpCredential({ content: [text(encoded.slice(0, 7)), media, text(encoded.slice(7))] }, [token])).toBe(
+    true,
+  );
+  expect(containsMcpCredential({ content: [text("Basic " + encoded)] }, [token])).toBe(true);
+  expect(containsMcpCredential({ content }, ["other-fixture"])).toBe(false);
+});
+
+it("checks wrapped base64 payloads and independently encoded blocks before forwarding", () => {
+  const token = "fixture-encoded-text";
+  const encoded = Buffer.from("credential: " + token + "\n").toString("base64");
+  const text = (value: string) => ({ type: "text", text: value });
+  const wrapped = encoded.slice(0, 12) + "\r\n" + encoded.slice(12);
+  expect(containsMcpCredential({ content: [text(wrapped)] }, [token])).toBe(true);
+  const pieces = [token.slice(0, 10), token.slice(10)].map((part) => text(Buffer.from(part).toString("base64")));
+  expect(containsMcpCredential({ content: pieces }, [token])).toBe(true);
+  expect(containsMcpCredential({ content: [pieces[0]], structuredContent: { part: token.slice(10) } }, [token])).toBe(
+    true,
+  );
+  expect(containsMcpCredential({ content: [text("report 42"), image("ok"), text("aGk=")] }, [token])).toBe(false);
+});
+
 it("keeps matches local to one result and one credential", () => {
   const tokens = ["first-secret", "second-private"];
   const content = [image("secret")];

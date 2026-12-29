@@ -2,7 +2,7 @@ import type { ActionOperationType } from "../core/types.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
 import { Buffer } from "node:buffer";
-import { optionalInteger, optionalRawString, optionalRecord, optionalString } from "../core/cast.ts";
+import { base64Bytes, optionalInteger, optionalRawString, optionalRecord, optionalString } from "../core/cast.ts";
 import { ProviderRequestError, providerResponseError } from "../providers/provider-runtime.ts";
 import { McpCredentialFragments } from "./credential-fragments.ts";
 
@@ -13,6 +13,15 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
   const blocks = Array.isArray(content) ? content : [];
   const envelopes = new Map<unknown, string | undefined>([[value, undefined]]);
   const fragments = tokens.filter(Boolean).map((token) => new McpCredentialFragments(token));
+  // Match literal encodings in arbitrary fields, including JSON and split text,
+  // without trying to interpret every field as an encoded payload.
+  const patterns = new Set(tokens);
+  for (const token of tokens) {
+    const bytes = Buffer.from(token);
+    patterns.add(bytes.toString("base64").replace(/=+$/, ""));
+    patterns.add(bytes.toString("base64url"));
+  }
+  const literals = [...patterns];
 
   for (const item of blocks) {
     const block = optionalRecord(item);
@@ -23,19 +32,20 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
     if (resource) envelopes.set(resource, "blob");
     const uri = optionalRawString(block.type === "resource_link" ? block.uri : resource?.uri);
     if (uri && containsResourceCredential(uri, fragments)) return true;
+    const text = optionalRawString(block.type === "text" ? block.text : resource?.text);
+    if (text && containsBase64Credential(text, fragments)) return true;
     const encoded = optionalRawString(inline ? block.data : resource?.blob);
     if (!encoded) continue;
     const bytes = decodeMcpMedia(encoded, String(block.type));
     if (fragments.some((parts) => parts.scanDecoded(bytes, "media"))) return true;
   }
 
-  // The same result-wide matches span fields, JSON in text and decoded media.
-  // Skip cross-field work when no decoded URI or media fragment matches.
+  // Skip cross-field work when no decoded content matches a credential fragment.
   const mixed = fragments.filter((parts) => parts.hasDecodedFragments);
-  const scanRaw = createCredentialScanner(tokens, mixed, envelopes);
+  const scanRaw = createCredentialScanner(literals, mixed, envelopes);
   if (scanRaw(value)) return true;
 
-  const scanDecoded = createCredentialScanner(tokens, mixed);
+  const scanDecoded = createCredentialScanner(literals, mixed);
   for (const item of blocks) {
     const block = optionalRecord(item);
     const text = optionalRawString(block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text);
@@ -44,6 +54,24 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
     if (scanDecoded(payload === undefined ? text : payload)) return true;
   }
   return mixed.some((parts) => parts.matches());
+}
+
+/** Check one base64 payload, including wrapped lines and URL-safe text, without modifying the block. */
+function containsBase64Credential(text: string, fragments: readonly McpCredentialFragments[]): boolean {
+  const value = text.trim();
+  if (value.length < 2 || /[^A-Za-z0-9+/_=\r\n-]/.test(value)) return false;
+  const encoded = value
+    .replace(/[\r\n]/g, "")
+    .replaceAll("-", "+")
+    .replaceAll("_", "/");
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(base64Bytes(encoded, "MCP text").buffer);
+  } catch {
+    // Ordinary text is still checked literally, even when it is not valid Base64.
+    return false;
+  }
+  return fragments.some((parts) => parts.scanDecoded(bytes, "base64"));
 }
 
 /** Only parse the supplied resource identifier. Never fetch a linked resource. */
