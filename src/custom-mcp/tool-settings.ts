@@ -3,7 +3,7 @@ import type { CustomMcpRecord, McpExecutionOptions } from "./definition.ts";
 import type { CustomMcpPaginationRule } from "./pagination.ts";
 
 import { dereference, initialBaseURI } from "@cfworker/json-schema";
-import { looseArray, optionalRecord, optionalString } from "../core/cast.ts";
+import { looseArray, optionalRecord, optionalString, recordOrEmpty } from "../core/cast.ts";
 import { jsonSchema as s, readSchemaProperties, readSchemaRequired } from "../core/json-schema.ts";
 import { paginationPositionField } from "./pagination.ts";
 
@@ -80,6 +80,57 @@ function controlSchema(remote: JsonSchema): JsonSchema {
   return schema;
 }
 
+/** Keep remote references bound to the original input, including recursive and composed schemas. */
+function preserveRemoteReferences(remote: JsonSchema, published: JsonSchema): JsonSchema {
+  const lookup = dereference(remote);
+  const definitions = recordOrEmpty(published.$defs);
+  let name = "remote";
+  while (Object.hasOwn(definitions, name)) name = "_" + name;
+
+  // Definitions keep their original paths. The remote root and its other branches
+  // move under a definition so a nested object never requires local controls.
+  const root = `#/$defs/${name}`;
+  const relocated = new Map<JsonSchema, string>([[remote, root]]);
+  const retained = new Map<JsonSchema, string>();
+  const base = new URL(optionalString(remote.$id) ?? optionalString(remote.id) ?? "", initialBaseURI);
+  base.hash = "";
+  for (const [uri, node] of Object.entries(lookup)) {
+    if (typeof node !== "object" || !uri.startsWith(base.href + "#/")) continue;
+    const pointer = uri.slice(base.href.length);
+    if (pointer.startsWith("#/$defs/") || pointer.startsWith("#/definitions/")) retained.set(node, pointer);
+    else relocated.set(node, root + pointer.slice(1));
+  }
+
+  const redirects = new Map<JsonSchema, string>();
+  for (const node of Object.values(lookup)) {
+    if (typeof node !== "object" || !node.$ref || !node.__absolute_ref__) continue;
+    const target = lookup[node.__absolute_ref__];
+    const path = typeof target === "object" && relocated.get(target);
+    if (path) redirects.set(node, path);
+  }
+
+  // Link to fields already present in a definition to avoid registering IDs twice.
+  const properties = readSchemaProperties(published);
+  for (const [key, field] of Object.entries(properties)) {
+    const path = redirects.size ? relocated.get(field) : undefined;
+    const existing = retained.get(field);
+    if (path) properties[key] = { $ref: path };
+    else if (existing && (field.$id || field.id)) properties[key] = { $ref: existing };
+  }
+  if (!redirects.size) return published;
+  if (typeof published.additionalProperties === "object") {
+    published.additionalProperties = { $ref: `${root}/additionalProperties` };
+  }
+
+  // Clone together so reference nodes retain their identity across the two views
+  // without changing the stored schema or copying the validator's URI cache.
+  const copy = structuredClone({ remote, published, redirects });
+  for (const [node, ref] of copy.redirects) node.$ref = ref;
+  for (const key of ["$id", "id", "$schema", "$defs", "definitions"]) delete copy.remote[key];
+  copy.published.$defs = { ...recordOrEmpty(copy.published.$defs), [name]: copy.remote };
+  return copy.published;
+}
+
 function controlName(schema: JsonSchema, name: string): string {
   const properties = readSchemaProperties(schema);
   const required = readSchemaRequired(schema);
@@ -135,7 +186,11 @@ export function publishedMcpRecord(record: CustomMcpRecord): CustomMcpRecord {
       if (required.length) inputSchema.required = required;
       else delete inputSchema.required;
     }
-    return { ...action, operationType: operation, inputSchema };
+    return {
+      ...action,
+      operationType: operation,
+      inputSchema: preserveRemoteReferences(action.inputSchema, inputSchema),
+    };
   });
   return { ...record, actions };
 }

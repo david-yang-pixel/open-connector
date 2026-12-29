@@ -1,6 +1,7 @@
 import type { ConnectApp } from "../server/connect-app.ts";
 import type { CustomMcpRecord, McpOAuthClientMetadata } from "./definition.ts";
 
+import { Validator } from "@cfworker/json-schema";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createCatalogStore } from "../catalog-store.ts";
 import { ProviderLoader } from "../providers/provider-loader.ts";
@@ -376,6 +377,51 @@ it("keeps a remote confirmation field inside a referenced object separate from l
   );
   expect(response.status).toBe(200);
   expect(remoteInputs).toEqual([remote]);
+});
+
+it.each([
+  { kind: "root", child: { $ref: "#" } },
+  { kind: "nested array", child: { type: "array", items: { $ref: "#" } } },
+  { kind: "definition", child: { $ref: "#/$defs/node" } },
+  { kind: "branch", child: { $ref: "#/allOf/0" } },
+])("keeps local confirmation out of recursive $kind references", async ({ kind, child }) => {
+  const app = await createApp();
+  tools[0].annotations = { destructiveHint: false };
+  const tree = {
+    ...closedQuery,
+    properties: {
+      ...closedQuery.properties,
+      child,
+      label: { $ref: "#/$defs/remote" },
+      count: { $id: "https://mcp.example.com/count", type: "integer" },
+    },
+  };
+  tools[0].inputSchema = {
+    ...(kind === "branch" ? { type: "object", allOf: [tree] } : tree),
+    $id: "https://mcp.example.com/tree",
+    $defs: { node: { $ref: "#" }, remote: { type: "string" } },
+  };
+  const record = await add(app);
+  const call = (input: unknown) => request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+  const nested = (item: unknown) => (kind === "nested array" ? [item] : item);
+  const remote = {
+    query: "books",
+    child: nested({ query: "notes", child: nested({ query: "files", label: "folder", count: 1 }) }),
+  };
+  const validator = new Validator(record.actions[0].inputSchema, "2020-12");
+  expect(validator.validate({ ...remote, confirmOperation: "write" }).valid).toBe(true);
+  expect(
+    validator.validate({
+      query: "books",
+      child: nested({ query: "notes", confirmOperation: "write" }),
+      confirmOperation: "write",
+    }).valid,
+  ).toBe(false);
+  expect((await call(remote)).status).toBe(400);
+  expect((await call({ query: "books", child: nested({ query: "x" }), confirmOperation: "write" })).status).toBe(400);
+  expect((await call({ ...remote, confirmOperation: "write" })).status).toBe(200);
+  expect(remoteInputs).toEqual([remote]);
+  expect((await database.customMcpStore.list())[0].actions[0].inputSchema).toEqual(tools[0].inputSchema);
 });
 
 it.each(["anyOf", "oneOf"])(
