@@ -1,12 +1,12 @@
-import type { ForwardedMcpToolResult } from "../../core/mcp-tool-result.ts";
-import type { TransitFileUpload, TransitFileWriter } from "../../core/types.ts";
+import type { ForwardedMcpToolResult } from "../core/mcp-tool-result.ts";
+import type { TransitFileUpload, TransitFileWriter } from "../core/types.ts";
 import type { CallToolResult, ContentBlock, ResourceLink } from "@modelcontextprotocol/client";
 
-import { Buffer } from "node:buffer";
-import { optionalRecord } from "../../core/cast.ts";
-import { forwardedMcpToolResult } from "../../core/mcp-tool-result.ts";
-import { ProviderRequestError } from "../provider-runtime.ts";
+import { optionalRecord } from "../core/cast.ts";
+import { forwardedMcpToolResult } from "../core/mcp-tool-result.ts";
+import { ProviderRequestError } from "../providers/provider-runtime.ts";
 import { customMcpPaginationKey } from "./pagination.ts";
+import { decodeMcpMedia } from "./response.ts";
 
 const resultMetaKey = "io.oomol.open-connector/result";
 const storedResultKey = "io.oomol.open-connector/stored-result";
@@ -142,7 +142,7 @@ async function processBlock(
     return [resourceLink(stored, "Large text result stored by OpenConnector.", block.annotations)];
   }
   if (block.type === "image" || block.type === "audio") {
-    const bytes = decodeBase64(block.data, `${block.type} content`);
+    const bytes = decodeMcpMedia(block.data, block.type);
     if (bytes.byteLength <= options.inlineMaxBytes) return [block];
     const stored = await storeFile(
       bytes,
@@ -155,7 +155,7 @@ async function processBlock(
     return [resourceLink(stored, `Large ${block.type} result stored by OpenConnector.`, block.annotations)];
   }
   if (block.type === "resource" && "blob" in block.resource) {
-    const bytes = decodeBase64(block.resource.blob, "resource content");
+    const bytes = decodeMcpMedia(block.resource.blob, block.type);
     if (bytes.byteLength <= options.inlineMaxBytes) return [block];
     const mimeType = block.resource.mimeType ?? "application/octet-stream";
     const stored = await storeFile(
@@ -288,18 +288,6 @@ function canonicalJson(value: unknown): string | undefined {
     return output;
   };
   return JSON.stringify(normalize(value));
-}
-
-function decodeBase64(value: string, label: string): Uint8Array<ArrayBuffer> {
-  try {
-    return Uint8Array.from(Buffer.from(value, "base64"));
-  } catch (error) {
-    throw new ProviderRequestError(
-      502,
-      `Remote MCP returned invalid base64 ${label}.`,
-      error instanceof Error ? error.message : error,
-    );
-  }
 }
 
 function byteLength(value: string): number {

@@ -3,7 +3,7 @@ import type { Schema } from "@cfworker/json-schema";
 import type { Tool } from "@modelcontextprotocol/client";
 
 import { Validator } from "@cfworker/json-schema";
-import { optionalString } from "../../core/cast.ts";
+import { requireMcpConfirmation } from "../../custom-mcp/confirmation.ts";
 import { ProviderRequestError } from "../provider-runtime.ts";
 
 export interface CustomMcpToolDescriptor {
@@ -51,16 +51,7 @@ export function authorizeCustomMcpTool(
   const descriptor = describeCustomMcpTool(tool, context.operationTypeOverride);
   validateCustomMcpToolArguments(tool, args, descriptor.actionId);
 
-  if (descriptor.confirmationRequired) {
-    const confirmation = optionalString(input.confirmOperation);
-    if (confirmation !== descriptor.operationType) {
-      throw new ProviderRequestError(
-        400,
-        `confirmOperation must be ${descriptor.operationType} before invoking remote tool ${tool.name}.`,
-        { reason: "confirmation_required", actionId: descriptor.actionId, operationType: descriptor.operationType },
-      );
-    }
-  }
+  requireMcpConfirmation(descriptor.actionId, descriptor.operationType, input.confirmOperation);
 
   if (!context.authorizeAction) {
     throw new ProviderRequestError(403, "Dynamic remote MCP tool authorization is unavailable.", {

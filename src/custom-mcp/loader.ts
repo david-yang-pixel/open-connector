@@ -22,7 +22,7 @@ export class CustomMcpLoader implements IProviderLoader {
   ): Promise<ActionExecutor | undefined> {
     const record = this.catalog.getRecord(service);
     if (!record) return this.base.loadActionExecutor(service, actionId, displayName);
-    const action = record.enabled ? record.actions.find((action) => action.id === actionId) : undefined;
+    const action = this.catalog.getRemoteAction(service, actionId);
     if (!action) return undefined;
     const { createMcpActionExecutor } = await import("./runtime.ts");
     return createMcpActionExecutor(record, action);

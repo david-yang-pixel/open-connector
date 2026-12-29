@@ -1,10 +1,12 @@
 import type {
   ActionDefinition,
+  ActionOperationType,
   ProviderAuthDefinition,
   OAuth2AuthDefinition,
   ProviderDefinition,
 } from "../core/types.ts";
 import type { McpHttpTransport } from "../providers/mcp-client.ts";
+import type { CustomMcpPaginationRules } from "./pagination.ts";
 
 export interface McpHeaderDefinition {
   name: string;
@@ -16,7 +18,24 @@ export type CustomMcpAuth =
   | { type: "headers"; headers: McpHeaderDefinition[] }
   | { type: "oauth2"; definition: OAuth2AuthDefinition };
 
+/** Service-wide execution defaults. Per-tool entries use the remote tool name. */
+export interface McpExecutionOptions {
+  requestTimeoutMs?: number;
+  toolTimeouts?: Record<string, number>;
+  toolOperationTypes?: Record<string, ActionOperationType>;
+  paginationRules?: CustomMcpPaginationRules;
+  inlineResultMaxBytes?: number;
+}
+
+export interface UpdateCustomMcpInput {
+  displayName: string;
+  enabled: boolean;
+  executionOptions?: McpExecutionOptions | null;
+  revision?: string;
+}
+
 export interface CustomMcpRegistration {
+  executionOptions?: McpExecutionOptions;
   service?: string;
   displayName: string;
   endpoint: string;
@@ -34,6 +53,7 @@ export interface CustomMcpRegistration {
 }
 /** Administrator-owned endpoint and authentication layout; credentials belong to connections. */
 export interface CustomMcpConfig {
+  executionOptions?: McpExecutionOptions;
   service: string;
   displayName: string;
   endpoint: string;

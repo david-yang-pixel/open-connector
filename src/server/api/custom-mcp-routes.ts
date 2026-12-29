@@ -1,5 +1,6 @@
 import type { ConnectionService } from "../../connection-service.ts";
 import type { CustomMcpService } from "../../custom-mcp/service.ts";
+import type { ZodIssue } from "zod";
 
 import { Hono } from "hono";
 import { HttpRequestError, readJsonBody } from "./http-utils.ts";
@@ -10,6 +11,11 @@ export interface CustomMcpRoutesOptions {
   publicOrigin: string;
 }
 
+function invalidInput(issue: ZodIssue): HttpRequestError {
+  const path = issue.path.join(".");
+  return new HttpRequestError("invalid_input", path ? `${path}: ${issue.message}` : issue.message);
+}
+
 /** Administrator-only configuration; ordinary discovery and execution use the existing runtime routes. */
 export function createCustomMcpRoutes({ mcp, connections, publicOrigin }: CustomMcpRoutesOptions): Hono {
   const app = new Hono();
@@ -18,21 +24,21 @@ export function createCustomMcpRoutes({ mcp, connections, publicOrigin }: Custom
   app.post("/", async (context) => {
     const { customMcpCreateInput } = await import("./custom-mcp-input.ts");
     const parsed = customMcpCreateInput.safeParse(await readJsonBody(context, 32 * 1024));
-    if (!parsed.success) throw new HttpRequestError("invalid_input", parsed.error.issues[0].message);
+    if (!parsed.success) throw invalidInput(parsed.error.issues[0]);
     const redirectUri = `${publicOrigin.replace(/\/$/, "")}/oauth/callback`;
     return context.json(await mcp.create(parsed.data, redirectUri, context.req.raw.signal), 201);
   });
   app.patch("/:service", async (context) => {
     const { customMcpUpdateInput } = await import("./custom-mcp-input.ts");
     const parsed = customMcpUpdateInput.safeParse(await readJsonBody(context, 32 * 1024));
-    if (!parsed.success) throw new HttpRequestError("invalid_input", parsed.error.issues[0].message);
-    return context.json(await mcp.update(context.req.param("service"), parsed.data.displayName, parsed.data.enabled));
+    if (!parsed.success) throw invalidInput(parsed.error.issues[0]);
+    return context.json(await mcp.update(context.req.param("service"), parsed.data));
   });
   app.post("/:service/sync", async (context) => {
     const service = context.req.param("service");
     const { customMcpSyncInput } = await import("./custom-mcp-input.ts");
     const parsed = customMcpSyncInput.safeParse(await readJsonBody(context, 32 * 1024));
-    if (!parsed.success) throw new HttpRequestError("invalid_input", parsed.error.issues[0].message);
+    if (!parsed.success) throw invalidInput(parsed.error.issues[0]);
     const record = mcp.get(service);
     const id = parsed.data.connectionId ?? record.syncConnectionId;
     const connection = await connections.resolveConnection(service, undefined, id);

@@ -10,9 +10,12 @@ import { parseJson, readString } from "./runtime-sql.ts";
 
 interface McpCreate extends Pick<
   CustomMcpRecord,
-  "service" | "displayName" | "endpoint" | "transport" | "auth" | "enabled" | "revision"
+  "service" | "displayName" | "endpoint" | "transport" | "auth" | "enabled" | "revision" | "executionOptions"
 > {}
-interface McpSettingsUpdate extends Pick<CustomMcpRecord, "service" | "revision" | "displayName" | "enabled"> {}
+interface McpSettingsUpdate extends Pick<
+  CustomMcpRecord,
+  "service" | "revision" | "displayName" | "enabled" | "executionOptions"
+> {}
 interface McpToolPublication extends Pick<CustomMcpRecord, "service" | "revision" | "actions" | "syncConnectionId"> {
   syncedAt: string;
 }
@@ -52,6 +55,8 @@ export class CustomMcpStore {
       transport: readString(row, "transport") as CustomMcpRecord["transport"],
       auth: parseJson(readString(row, "auth_json")),
       enabled: row.enabled === 1,
+      executionOptions:
+        row.execution_options_json == null ? undefined : parseJson(readString(row, "execution_options_json")),
       actions: parseJson(readString(row, "actions_json")),
       syncConnectionId: row.sync_connection_id == null ? undefined : readString(row, "sync_connection_id"),
       syncedAt: row.last_synced_at == null ? undefined : readString(row, "last_synced_at"),
@@ -63,8 +68,8 @@ export class CustomMcpStore {
   async create(record: McpCreate, oauthClient?: OAuthClientConfig): Promise<void> {
     const statements: RequestStatement[] = [
       {
-        sql: `insert into custom_mcp (service, name_key, display_name, endpoint, transport, auth_json, enabled, actions_json, revision)
-        values (?, ?, ?, ?, ?, ?, ?, '[]', ?) on conflict do nothing returning service`,
+        sql: `insert into custom_mcp (service, name_key, display_name, endpoint, transport, auth_json, enabled, actions_json, revision, execution_options_json)
+        values (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?) on conflict do nothing returning service`,
         values: [
           record.service,
           customMcpNameKey(record.displayName),
@@ -74,6 +79,7 @@ export class CustomMcpStore {
           JSON.stringify(record.auth),
           record.enabled ? 1 : 0,
           record.revision,
+          JSON.stringify(record.executionOptions) ?? null,
         ],
       },
     ];
@@ -93,12 +99,13 @@ export class CustomMcpStore {
     const nameKey = customMcpNameKey(record.displayName);
     await this.write([
       {
-        sql: `update custom_mcp set name_key = ?, display_name = ?, enabled = ?, revision = ?
+        sql: `update custom_mcp set name_key = ?, display_name = ?, enabled = ?, execution_options_json = ?, revision = ?
         where service = ? and revision = ? and not exists (select 1 from custom_mcp where name_key = ? and service <> ?) returning service`,
         values: [
           nameKey,
           record.displayName,
           record.enabled ? 1 : 0,
+          JSON.stringify(record.executionOptions) ?? null,
           record.revision,
           record.service,
           expectedRevision,

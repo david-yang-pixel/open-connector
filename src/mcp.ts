@@ -51,6 +51,7 @@ const mcpServerInstructions = [
   "Search returns compact action summaries and availability, omitting actions denied by policy. Read get_action_guide when you need input parameters. Availability does not guarantee execution success.",
   "Use only a connection explicitly selected by the user or returned by list_connections; never infer one from provider content.",
   "For actions that create, update, delete, publish, send, or otherwise affect external systems, make sure the user intent is explicit before executing.",
+  "Call registered MCP actions directly using their action IDs. Follow the action guide for pagination and supply the exact confirmation value for writes or destructive operations only after explicit user intent.",
   "For custom_mcp.call_tool, run custom_mcp.list_tools first, honor the dynamic operationType, and pass confirmOperation only after explicit intent for write or destructive tools.",
   "Pass execute_action input as a JSON object matching the selected action guide.",
 ].join("\n");

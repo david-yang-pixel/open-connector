@@ -1,4 +1,4 @@
-import type { TransitFileStore, TransitFileUpload } from "../../core/types.ts";
+import type { TransitFileStore, TransitFileUpload } from "../core/types.ts";
 
 import { describe, expect, it } from "vitest";
 import { processCustomMcpResult } from "./result.ts";
@@ -38,6 +38,7 @@ describe("custom MCP result processing", () => {
     );
 
     expect(transitFiles.files).toHaveLength(1);
+    expect(Buffer.from(await transitFiles.files[0].arrayBuffer())).toEqual(Buffer.alloc(5000, 1));
     expect(result.content).toEqual([
       expect.objectContaining({
         type: "resource_link",

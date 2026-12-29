@@ -1,6 +1,7 @@
 import { optionalString } from "../../core/cast.ts";
 import { crossOriginSafeHeaders } from "../../core/guarded-fetch.ts";
-import { providerInputError, providerResponseError } from "../provider-runtime.ts";
+import { assertNoMcpCredentialEcho } from "../../custom-mcp/response.ts";
+import { providerInputError } from "../provider-runtime.ts";
 
 const httpToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const reservedHeaders = new Set([
@@ -76,16 +77,6 @@ export function readCustomMcpAuthorization(values: Record<string, string>): Cust
   };
 }
 
-// Check parsed JSON before remote results reach the catalog cache, run logs or transit files.
 export function assertNoCustomMcpTokenEcho(value: unknown, authorization?: CustomMcpAuthorization): void {
-  if (authorization?.custom && containsCustomMcpToken(value, authorization.token)) {
-    throw providerResponseError("Remote MCP response contained the configured credential.");
-  }
-}
-
-export function containsCustomMcpToken(value: unknown, token: string): boolean {
-  if (typeof value === "string") return value.includes(token);
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some((entry) => containsCustomMcpToken(entry, token));
-  return Object.entries(value).some(([key, entry]) => key.includes(token) || containsCustomMcpToken(entry, token));
+  if (authorization?.custom) assertNoMcpCredentialEcho(value, [authorization.token]);
 }
