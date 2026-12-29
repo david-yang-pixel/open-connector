@@ -2,7 +2,24 @@ import type { ActionOperationType } from "../core/types.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
 import { optionalInteger, optionalRecord, optionalString } from "../core/cast.ts";
-import { ProviderRequestError } from "../providers/provider-runtime.ts";
+import { ProviderRequestError, providerResponseError } from "../providers/provider-runtime.ts";
+
+/** Check parsed strings and object keys before any remote content is forwarded, logged or stored. */
+export function containsMcpCredential(value: unknown, tokens: readonly string[]): boolean {
+  if (!tokens.length) return false;
+  if (typeof value === "string") return tokens.some((token) => token && value.includes(token));
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some((entry) => containsMcpCredential(entry, tokens));
+  return Object.entries(value).some(
+    ([key, entry]) => containsMcpCredential(key, tokens) || containsMcpCredential(entry, tokens),
+  );
+}
+
+export function assertNoMcpCredentialEcho(value: unknown, tokens: readonly string[]): void {
+  if (containsMcpCredential(value, tokens)) {
+    throw providerResponseError("Remote MCP response contained the configured credential.");
+  }
+}
 
 /** Detect application failures even when the MCP transport reports a successful call. */
 export function assertCustomMcpResult(result: CallToolResult, toolName: string, operation: ActionOperationType): void {

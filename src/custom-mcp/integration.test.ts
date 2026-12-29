@@ -644,6 +644,102 @@ it("keeps native JSON for small results and stores large results as MCP resource
   }
 });
 
+it("rejects echoed header credentials before forwarding results, reporting errors or creating transit files", async () => {
+  const app = await createApp();
+  const record = await add(app, {
+    type: "headers",
+    headers: [{ name: "Authorization", prefix: "Bearer " }, { name: "X-Private" }],
+  });
+  const values = { Authorization: "fixture-access-042", "X-Private": "fixture-private-053" };
+  const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+    authType: "custom_credential",
+    connectionName: "default",
+    values,
+  });
+  expect(saved.status).toBe(200);
+  const call = () =>
+    request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
+  const image = { type: "image", mimeType: "image/png", data: "YQ==" };
+  const structuredContent = { caption: "test" };
+  toolResult = () => ({ content: [image], structuredContent });
+  expect((await (await call()).json()).data).toMatchObject({ content: [image], structuredContent });
+  const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+  try {
+    for (const result of [
+      { content: [image, { type: "text", text: `Bearer ${values.Authorization}` }], structuredContent },
+      { content: [image], structuredContent, _meta: { nested: [{ [values["X-Private"]]: true }] } },
+      {
+        content: [{ type: "text", text: "x".repeat(270000) }],
+        structuredContent,
+        _meta: { diagnostic: values["X-Private"] },
+      },
+      { content: [], structuredContent: { data: [values.Authorization] } },
+      { content: [{ type: "text", text: values.Authorization }], isError: true },
+    ]) {
+      toolResult = () => result;
+      const response = await (await call()).json();
+      expect(response).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+      for (const token of Object.values(values)) expect(JSON.stringify(response)).not.toContain(token);
+    }
+    const mcpFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
+      const rpc = init?.body && JSON.parse(String(init.body));
+      if (rpc?.method !== "tools/call") return mcpFetch(url, init);
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32603, message: values.Authorization } });
+    });
+    const failure = await (await call()).json();
+    expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+    expect(JSON.stringify(failure)).not.toContain(values.Authorization);
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    create.mockRestore();
+  }
+});
+
+it("checks each native MCP page and retains the prior catalog when a tool description contains a credential", async () => {
+  const app = await createApp();
+  const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+  const token = "fixture-page-secret";
+  const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+    authType: "custom_credential",
+    connectionName: "default",
+    values: { "X-Private": token },
+  });
+  expect(saved.status).toBe(200);
+  const path = `/api/custom-mcp/${record.service}`;
+  const patch = await request(app, path, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: {
+      paginationRules: {
+        find_items: { mode: "page", requestPageField: "page", responseItemsPath: "items", responseHasMorePath: "more" },
+      },
+    },
+  });
+  expect(patch.status).toBe(200);
+  toolResult = ({ page }) => ({
+    content: [],
+    structuredContent: { items: [page], more: page === 1 },
+    _meta: { detail: page === 2 ? token : "ok" },
+  });
+  const response = await request(
+    app,
+    `/v1/actions/${record.service}.find_items`,
+    "POST",
+    { input: { query: "data", pagination: { mode: "all" } } },
+    "runtime",
+  );
+  const result = await response.json();
+  expect(toolCalls).toHaveLength(2);
+  expect(result).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+  expect(JSON.stringify(result)).not.toContain(token);
+  tools[0].description = token;
+  const sync = await (await request(app, `${path}/sync`, "POST", {})).json();
+  expect(sync.syncError).toBeTruthy();
+  expect(sync.actions[0].description).toBe("Find inventory items");
+  expect(JSON.stringify(sync)).not.toContain(token);
+});
+
 it("rejects invalid execution parameters before storing a service", async () => {
   const app = await createApp();
   for (const executionOptions of [
@@ -872,6 +968,22 @@ it("discovers OAuth, registers once, binds consent and refresh to the resource, 
   expect((await sync.json()).syncError).toBeUndefined();
   expect(exchanges[1].get("grant_type")).toBe("refresh_token");
   expect(registrations).toBe(1);
+  toolResult = () => ({
+    content: [{ type: "image", mimeType: "image/png", data: "YQ==" }],
+    structuredContent: { caption: "safe" },
+    _meta: { trace: ["oauth-token"] },
+  });
+  const echo = await request(
+    app,
+    `/v1/actions/${record.service}.find_items`,
+    "POST",
+    { input: { query: "data" } },
+    "runtime",
+  );
+  const failure = await echo.json();
+  expect(toolCalls.at(-1)?.authorization).toBe("Bearer oauth-token");
+  expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+  expect(JSON.stringify(failure)).not.toContain("oauth-token");
   const rejected = await (
     await request(app, "/api/oauth/authorizations", "POST", { service: record.service, connectionName: "other" })
   ).json();

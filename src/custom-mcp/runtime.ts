@@ -10,6 +10,7 @@ import { listMcpTools, normalizeMcpToolResult, requestMcpTool, withMcpToolClient
 import {
   createProviderFetch,
   providerInputError,
+  providerResponseError,
   ProviderRequestError,
   requiredInputString,
   toProviderExecutionError,
@@ -21,32 +22,37 @@ import {
   prepareCustomMcpPaginationArguments,
   readCustomMcpPaginationControl,
 } from "./pagination.ts";
-import { assertCustomMcpResult } from "./response.ts";
+import { assertCustomMcpResult, assertNoMcpCredentialEcho, containsMcpCredential } from "./response.ts";
 import { processCustomMcpResult } from "./result.ts";
 import { mcpToolSettings } from "./tool-settings.ts";
 
 /** The snapshot fits in one D1 row as well as the Node SQL stores. */
 const customMcpToolBytes: number = 512 * 1024;
 
-function mcpConnectionOptions(
-  record: CustomMcpRecord,
-  credential?: ResolvedCredential,
-  signal?: AbortSignal,
-): McpToolOptions {
+interface McpConnection {
+  options: McpToolOptions;
+  tokens: string[];
+}
+
+function mcpConnection(record: CustomMcpRecord, credential?: ResolvedCredential, signal?: AbortSignal): McpConnection {
   const headers = new Headers();
+  const tokens: string[] = [];
   if (record.auth.type === "headers") {
     if (credential?.authType !== "custom_credential")
       throw new ProviderRequestError(401, "Connect this MCP service first.");
     for (const header of record.auth.headers) {
-      headers.set(header.name, header.prefix + requiredInputString(credential.values[header.name], header.name));
+      const value = requiredInputString(credential.values[header.name], header.name);
+      tokens.push(value);
+      headers.set(header.name, header.prefix + value);
     }
   } else if (record.auth.type === "oauth2") {
     if (credential?.authType !== "oauth2")
       throw new ProviderRequestError(401, "Connect this MCP service with OAuth first.");
+    tokens.push(credential.accessToken);
     headers.set("authorization", `Bearer ${credential.accessToken}`);
   }
   const timeout = record.executionOptions?.requestTimeoutMs ?? defaultRequestTimeoutMs;
-  return {
+  const options: McpToolOptions = {
     service: record.service,
     connectTimeoutMs: timeout,
     requestTimeoutMs: timeout,
@@ -64,6 +70,7 @@ function mcpConnectionOptions(
     toolListMaxBytes: customMcpToolBytes,
     maxResponseBytes: 16 * 1024 * 1024,
   };
+  return { options, tokens };
 }
 
 function mcpToolActions(service: string, tools: McpToolSummary[]): ActionDefinition[] {
@@ -103,10 +110,12 @@ export async function discoverMcpActions(
   credential?: ResolvedCredential,
   signal?: AbortSignal,
 ): Promise<ActionDefinition[]> {
-  const tools = await listMcpTools(mcpConnectionOptions(record, credential, signal), {
+  const { options, tokens } = mcpConnection(record, credential, signal);
+  const tools = await listMcpTools(options, {
     includeAnnotations: true,
     includeOutputSchema: true,
   });
+  assertNoMcpCredentialEcho(tools, tokens);
   const actions = mcpToolActions(record.service, tools);
   if (new TextEncoder().encode(JSON.stringify(actions)).byteLength > customMcpToolBytes)
     throw new ProviderRequestError(502, "MCP tool definitions exceed 512 KiB.");
@@ -117,6 +126,7 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
   const settings = mcpToolSettings(action, record.executionOptions);
   const inlineMaxBytes = record.executionOptions?.inlineResultMaxBytes ?? defaultInlineResultMaxBytes;
   return async (input, context) => {
+    let connection: McpConnection | undefined;
     try {
       const args = { ...recordOrEmpty(input) };
       if (settings.confirmation) {
@@ -136,7 +146,8 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
       if (pagination) validateRemoteArgs(prepareCustomMcpPaginationArguments(pagination));
       else if (settings.confirmation) validateRemoteArgs(args);
       const credential = await context.getCredential(record.service);
-      const options = mcpConnectionOptions(record, credential, context.signal);
+      connection = mcpConnection(record, credential, context.signal);
+      const { options, tokens } = connection;
       const result = await withMcpToolClient(options, async (client) => {
         let totalBytes = 0;
         const call = async (remoteArgs: Record<string, unknown>) => {
@@ -147,6 +158,7 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
             signal: context.signal,
             requestTimeoutMs: settings.timeout ?? options.requestTimeoutMs,
           });
+          assertNoMcpCredentialEcho(page, tokens);
           if (page.isError) normalizeMcpToolResult(record.service, toolName, page);
           assertCustomMcpResult(page, toolName, settings.operation);
           if (settings.rule) {
@@ -167,7 +179,11 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
         : normalizeMcpToolResult(record.service, toolName, result);
       return { ok: true, output };
     } catch (error) {
-      return toProviderExecutionError(error, `${record.displayName} request failed`);
+      const fallback = `${record.displayName} request failed`;
+      const failure = toProviderExecutionError(error, fallback);
+      if (connection && containsMcpCredential(failure, connection.tokens))
+        return toProviderExecutionError(providerResponseError("Remote MCP request failed."), fallback);
+      return failure;
     }
   };
 }

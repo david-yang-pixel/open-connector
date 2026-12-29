@@ -18,6 +18,8 @@ The endpoint uses the existing deployment network policy. Private instance addre
 
 Connection secrets and OAuth client configuration use the existing secret codec. Configure `OOMOL_CONNECT_ENCRYPTION_KEY` to encrypt stored credentials.
 
+OpenConnector rejects tool definitions and results that contain a literal copy of a configured header credential or the OAuth access token. It checks each page before returning content or writing transit files. A rejected discovery leaves the last successful tool list in place.
+
 ## Tool discovery
 
 The first saved connection automatically discovers tools. Subsequent connections do not replace a successfully published tool set. Select a connection in the service settings and choose **Sync tools** to refresh it. Different accounts may expose different tools; Connect publishes only the selected connection's tool set.

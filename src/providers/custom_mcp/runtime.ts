@@ -27,7 +27,7 @@ import {
   readCustomMcpPaginationControl,
   readCustomMcpPaginationRules,
 } from "../../custom-mcp/pagination.ts";
-import { assertCustomMcpResult } from "../../custom-mcp/response.ts";
+import { assertCustomMcpResult, containsMcpCredential } from "../../custom-mcp/response.ts";
 import { processCustomMcpResult } from "../../custom-mcp/result.ts";
 import { withMcpClient } from "../mcp-client.ts";
 import {
@@ -36,7 +36,7 @@ import {
   providerUserAgent,
   ProviderRequestError,
 } from "../provider-runtime.ts";
-import { assertNoCustomMcpTokenEcho, containsCustomMcpToken, readCustomMcpAuthorization } from "./authorization.ts";
+import { assertNoCustomMcpTokenEcho, readCustomMcpAuthorization } from "./authorization.ts";
 import {
   authorizeCustomMcpTool,
   customMcpToolActionDefinition,
@@ -371,7 +371,7 @@ class CustomMcpCallbackError extends Error {
 function mapCustomMcpError(error: unknown, context: CustomMcpContext): ProviderRequestError {
   const mapped = classifyCustomMcpError(error, context);
   const token = context.authorization?.token;
-  if (token && (mapped.message.includes(token) || containsCustomMcpToken(mapped.details, token))) {
+  if (token && containsMcpCredential([mapped.message, mapped.details], [token])) {
     return new ProviderRequestError(
       mapped.status,
       "Custom MCP request failed. Remote error contained the configured credential.",
