@@ -42,6 +42,17 @@ export function customMcpToolOperationType(tool: Pick<Tool, "annotations">): Act
   return "write";
 }
 
+/** A mutating tool requires explicit caller intent in addition to the connection grant. */
+export function requireMcpConfirmation(actionId: string, operationType: ActionOperationType, value: unknown): void {
+  if (operationType !== "read" && optionalString(value) !== operationType) {
+    throw new ProviderRequestError(
+      400,
+      `confirmOperation must be ${operationType} before invoking remote tool ${actionId}.`,
+      { reason: "confirmation_required", actionId, operationType },
+    );
+  }
+}
+
 export function authorizeCustomMcpTool(
   tool: Tool,
   args: Record<string, unknown>,
@@ -51,16 +62,7 @@ export function authorizeCustomMcpTool(
   const descriptor = describeCustomMcpTool(tool, context.operationTypeOverride);
   validateCustomMcpToolArguments(tool, args, descriptor.actionId);
 
-  if (descriptor.confirmationRequired) {
-    const confirmation = optionalString(input.confirmOperation);
-    if (confirmation !== descriptor.operationType) {
-      throw new ProviderRequestError(
-        400,
-        `confirmOperation must be ${descriptor.operationType} before invoking remote tool ${tool.name}.`,
-        { reason: "confirmation_required", actionId: descriptor.actionId, operationType: descriptor.operationType },
-      );
-    }
-  }
+  requireMcpConfirmation(descriptor.actionId, descriptor.operationType, input.confirmOperation);
 
   if (!context.authorizeAction) {
     throw new ProviderRequestError(403, "Dynamic remote MCP tool authorization is unavailable.", {

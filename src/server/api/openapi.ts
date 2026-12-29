@@ -14,7 +14,12 @@ import {
   customConnectionInput,
   consoleOAuthConnectionInput,
 } from "./connection-input.ts";
-import { customMcpCreateInput, customMcpUpdateInput, customMcpSyncInput } from "./custom-mcp-input.ts";
+import {
+  customMcpCreateInput,
+  customMcpUpdateInput,
+  customMcpSyncInput,
+  mcpExecutionOptionsInput,
+} from "./custom-mcp-input.ts";
 import {
   connectionToolListMaxItems,
   policyRequestMaxBytes,
@@ -849,6 +854,7 @@ export function createOpenApiDocument(options: OpenApiDocumentOptions = {}): Ope
             displayName: jsonSchema.string(),
             endpoint: jsonSchema.string(),
             transport: { type: "string", enum: ["streamable_http", "sse"] },
+            executionOptions: z.toJSONSchema(mcpExecutionOptionsInput, { io: "input" }),
             enabled: jsonSchema.boolean(),
             revision: jsonSchema.string(),
             auth: {

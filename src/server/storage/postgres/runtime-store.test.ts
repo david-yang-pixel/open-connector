@@ -175,6 +175,7 @@ describe("PostgreSQL migrations with PGlite", () => {
           { name: "0021_oauth_refresh_replay.sql" },
           { name: "0022_custom_mcp.sql" },
           { name: "0023_runtime_token_value.sql" },
+          { name: "0024_custom_mcp_execution_options.sql" },
         ],
       });
 
@@ -245,6 +246,7 @@ describe("PostgreSQL migrations with a custom migration source", () => {
           { name: "0021_oauth_refresh_replay.sql" },
           { name: "0022_custom_mcp.sql" },
           { name: "0023_runtime_token_value.sql" },
+          { name: "0024_custom_mcp_execution_options.sql" },
           { name: "9998_custom.sql" },
         ],
       });

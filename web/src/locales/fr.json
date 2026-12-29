@@ -1047,6 +1047,15 @@
     "retry": "Vérifier à nouveau"
   },
   "customMcp": {
+    "execution": "Paramètres des outils (JSON)",
+    "defaults": "Par défaut, le délai est de 60 s et les résultats au-delà de 256 Kio sont enregistrés dans un fichier. Les écritures et les opérations destructives exigent une confirmation. Videz ce champ pour rétablir les valeurs par défaut.",
+    "copyFrom": "Nom de la connexion Custom Remote MCP (facultatif)",
+    "load": "Charger les paramètres",
+    "endpointMismatch": "Les adresses des deux services MCP doivent être identiques.",
+    "noOverrides": "Aucun paramètre ne correspond aux outils synchronisés.",
+    "review": "Vérifiez le brouillon, surtout les outils en lecture seule. Les identifiants et les autorisations ne sont pas copiés.",
+    "saved": "Paramètres MCP enregistrés.",
+    "discard": "Annuler les modifications",
     "service": "Identifiant du service",
     "serviceHelp": "Lettres minuscules, chiffres, tirets ou traits de soulignement. Non modifiable après la création.",
     "add": "Ajouter un service MCP",

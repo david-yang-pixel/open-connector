@@ -1,6 +1,7 @@
 import type { CatalogLocale } from "../catalog-localization/localization.ts";
 import type { CatalogStore, RuntimeActionDefinition } from "../catalog-store.ts";
 import type { ActionSearchIndexProvider } from "../core/action-search.ts";
+import type { ActionDefinition } from "../core/types.ts";
 import type { CustomMcpStore } from "../server/storage/custom-mcp-store.ts";
 import type { CustomMcpRecord } from "./definition.ts";
 
@@ -8,10 +9,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createCatalogFromMetadata } from "../catalog-store.ts";
 import { createActionSearchIndexProvider } from "../core/action-search.ts";
 import { customMcpProvider } from "./definition.ts";
+import { publishedMcpRecord } from "./tool-settings.ts";
 
 interface CatalogSnapshot {
   version: string;
   records: Map<string, CustomMcpRecord>;
+  remoteActions: Map<string, ActionDefinition>;
   catalog: CatalogStore;
   search: ActionSearchIndexProvider;
 }
@@ -29,6 +32,7 @@ export class CustomMcpCatalog implements CatalogStore {
     this.snapshot = {
       version: "",
       records: new Map(),
+      remoteActions: new Map(),
       catalog: base,
       search: createActionSearchIndexProvider(base.actions),
     };
@@ -64,6 +68,10 @@ export class CustomMcpCatalog implements CatalogStore {
   getRecord(service: string): CustomMcpRecord | undefined {
     return this.current.records.get(service);
   }
+  getRemoteAction(service: string, actionId: string): ActionDefinition | undefined {
+    const action = this.current.remoteActions.get(actionId);
+    return action?.service === service ? action : undefined;
+  }
   listRecords(): CustomMcpRecord[] {
     return [...this.current.records.values()];
   }
@@ -79,7 +87,8 @@ export class CustomMcpCatalog implements CatalogStore {
   async refresh(): Promise<CatalogSnapshot> {
     const version = await this.store.version();
     if (version === this.snapshot.version) return this.snapshot;
-    const records = await this.store.list();
+    const stored = await this.store.list();
+    const records = stored.map(publishedMcpRecord);
     const definitions = records.map(customMcpProvider);
     const actions = new Map(definitions.flatMap((provider) => provider.actions.map((action) => [action.id, action])));
     let catalog = this.base;
@@ -97,6 +106,11 @@ export class CustomMcpCatalog implements CatalogStore {
     this.snapshot = {
       version: JSON.stringify(records.map((record) => [record.service, record.revision])),
       records: new Map(records.map((record) => [record.service, record])),
+      remoteActions: new Map(
+        stored
+          .filter((record) => record.enabled)
+          .flatMap((record) => record.actions.map((action) => [action.id, action])),
+      ),
       catalog,
       search: createActionSearchIndexProvider(catalog.actions),
     };

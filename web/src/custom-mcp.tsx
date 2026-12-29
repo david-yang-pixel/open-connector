@@ -9,11 +9,13 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { suggestMcpService } from "../../src/custom-mcp/definition";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "./api";
+import { bridgeExecutionOptions } from "./mcp-execution-options";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 
 interface AddCustomMcpProps {
   onRefresh(): void;
@@ -276,6 +278,9 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
   const t = useTranslate();
   const navigate = useNavigate();
   const [record, setRecord] = useState<CustomMcpRecord>();
+  const [optionsDraft, setOptionsDraft] = useState<string>();
+  const [bridgeName, setBridgeName] = useState("");
+  const [feedback, setFeedback] = useState("");
   const [connectionId, setConnectionId] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -283,6 +288,9 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
   useEffect(() => {
     let active = true;
     setRecord(undefined);
+    setOptionsDraft(undefined);
+    setFeedback("");
+    setBridgeName("");
     setConnectionId("");
     setError("");
     void apiGet<CustomMcpRecord>(`/api/custom-mcp/${service}`).then(
@@ -307,12 +315,26 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
   const selectedConnectionId =
     availableConnections.find((connection) => connection.id === connectionId)?.id ?? availableConnections[0]?.id ?? "";
 
-  async function run(operation: "sync" | "save" | "toggle" | "delete"): Promise<void> {
+  async function run(operation: "sync" | "save" | "toggle" | "delete" | "load"): Promise<void> {
     if (!record) return;
     setBusy(true);
     setError("");
+    setFeedback("");
     try {
       switch (operation) {
+        case "load": {
+          const path = `/api/connections/custom_mcp/settings?connectionName=${encodeURIComponent(bridgeName.trim())}`;
+          const { values } = await apiGet<{ values: Record<string, string> }>(path);
+          const draft = bridgeExecutionOptions(record, values);
+          if (!draft) throw new Error(t("customMcp.endpointMismatch"));
+          if (!Object.keys(draft).length) {
+            setFeedback(t("customMcp.noOverrides"));
+            return;
+          }
+          setOptionsDraft(JSON.stringify(draft, null, 2));
+          setFeedback(t("customMcp.review"));
+          return;
+        }
         case "delete":
           await apiDelete(`/api/custom-mcp/${service}`);
           navigate("/providers");
@@ -325,14 +347,23 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
           );
           break;
         case "save":
-        case "toggle":
+        case "toggle": {
+          const editing = operation === "save" && optionsDraft !== undefined;
+          const executionOptions = editing ? (optionsDraft.trim() ? JSON.parse(optionsDraft) : null) : undefined;
           setRecord(
             await apiPatch<CustomMcpRecord>(`/api/custom-mcp/${service}`, {
-              displayName: name,
+              displayName: operation === "save" ? name : record.displayName,
               enabled: operation === "toggle" ? !record.enabled : record.enabled,
+              executionOptions,
+              revision: record.revision,
             }),
           );
+          if (operation === "save") {
+            setOptionsDraft(undefined);
+            setFeedback(t("customMcp.saved"));
+          }
           break;
+        }
       }
       onRefresh();
     } catch (error) {
@@ -345,16 +376,82 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
   if (!record && !error) return null;
 
   return (
-    <section className="detail-panel grid gap-3">
+    <section className="detail-panel grid min-w-0 gap-3">
       <h3>{t("customMcp.settings")}</h3>
       {record ? (
         <>
           <p className="break-all text-sm text-muted-foreground">{record.endpoint}</p>
-          <div className="flex gap-2">
-            <Input aria-label={t("customMcp.name")} value={name} onChange={(e) => setName(e.target.value)} />
-            <Button variant="outline" disabled={busy || !name.trim()} onClick={() => void run("save")}>
-              {t("customMcp.save")}
-            </Button>
+          <div className="grid min-w-0 gap-2">
+            <Label htmlFor="mcp-display-name">{t("customMcp.name")}</Label>
+            <Input id="mcp-display-name" disabled={busy} value={name} onChange={(e) => setName(e.target.value)} />
+            <Label htmlFor="mcp-execution" className="mt-2">
+              {t("customMcp.execution")}
+            </Label>
+            <p id="mcp-execution-hint" className="text-sm text-muted-foreground">
+              {t("customMcp.defaults")}
+            </p>
+            <Textarea
+              id="mcp-execution"
+              aria-describedby="mcp-execution-hint"
+              autoCapitalize="off"
+              autoCorrect="off"
+              rows={optionsDraft || record.executionOptions ? 8 : 2}
+              disabled={busy}
+              spellCheck={false}
+              className="font-mono"
+              placeholder={'{"requestTimeoutMs": 90000, "toolTimeouts": {"search": 120000}}'}
+              value={optionsDraft ?? (record.executionOptions ? JSON.stringify(record.executionOptions, null, 2) : "")}
+              onChange={(e) => {
+                setOptionsDraft(e.target.value);
+                setFeedback("");
+                setError("");
+              }}
+            />
+            {record.auth.type !== "oauth2" && record.actions.length > 0 ? (
+              <>
+                <Label htmlFor="mcp-bridge-name">{t("customMcp.copyFrom")}</Label>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    id="mcp-bridge-name"
+                    className="min-w-0 flex-1 basis-40"
+                    disabled={busy}
+                    value={bridgeName}
+                    onChange={(e) => setBridgeName(e.target.value)}
+                  />
+                  <Button variant="outline" disabled={busy || !bridgeName.trim()} onClick={() => void run("load")}>
+                    {t("customMcp.load")}
+                  </Button>
+                </div>
+              </>
+            ) : null}
+            {error ? (
+              <p role="alert" className="break-words text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+            {feedback ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {feedback}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={busy || !name.trim()} onClick={() => void run("save")}>
+                {t("customMcp.save")}
+              </Button>
+              {optionsDraft !== undefined ? (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setOptionsDraft(undefined);
+                    setFeedback("");
+                    setError("");
+                  }}
+                >
+                  {t("customMcp.discard")}
+                </Button>
+              ) : null}
+            </div>
           </div>
           {record.auth.type !== "none" ? (
             <Select value={selectedConnectionId} onValueChange={setConnectionId}>
@@ -403,7 +500,7 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
           </div>
         </>
       ) : null}
-      {error ? (
+      {!record && error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>

@@ -68,6 +68,11 @@ export function readCustomMcpPaginationRules(value: string | undefined): CustomM
   } catch {
     throw providerInputError("paginationRules must contain valid JSON.");
   }
+  return parseCustomMcpPaginationRules(parsed);
+}
+
+/** Validate and normalize both native service settings and bridge credential JSON. */
+export function parseCustomMcpPaginationRules(parsed: unknown): CustomMcpPaginationRules {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw providerInputError("paginationRules must be a JSON object keyed by remote tool name.");
   }

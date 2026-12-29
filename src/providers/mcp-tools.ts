@@ -43,6 +43,7 @@ export interface McpToolOptions {
   redirect?: RequestRedirect;
   terminateSession?: boolean;
   requestTimeoutMs?: number;
+  connectTimeoutMs?: number;
   maxResponseBytes?: number;
   signal?: AbortSignal;
   toolListMaxBytes?: number;
@@ -58,6 +59,7 @@ export async function withMcpToolClient<T>(input: McpToolOptions, run: (client: 
       endpoint: new URL(input.endpoint),
       transport: input.transport ?? "streamable_http",
       protocolVersion: input.protocolVersion,
+      connectTimeoutMs: input.connectTimeoutMs,
       signal: input.signal,
       headers: { "user-agent": providerUserAgent, ...input.headers },
       redirect: input.redirect,
@@ -123,22 +125,29 @@ export async function callMcpTool(input: CallMcpToolOptions): Promise<unknown> {
       await input.authorizeTool(matchingTools[0]);
     }
 
-    const requestTimeout = createProviderTimeout(input.signal, input.requestTimeoutMs);
-    let result: McpClientToolResult;
-    try {
-      result = await client.callTool(
-        {
-          name: input.toolName,
-          arguments: input.arguments,
-        },
-        { signal: requestTimeout.signal, timeout: input.requestTimeoutMs },
-      );
-    } finally {
-      requestTimeout.cleanup();
-    }
+    const result = await requestMcpTool(client, input);
     const transformedResult = input.transformToolResult ? input.transformToolResult(result) : result;
     return normalizeMcpToolResult(input.service, input.toolName, transformedResult);
   });
+}
+
+/** Issue one call on an existing session, keeping the caller's cancellation and timeout. */
+export async function requestMcpTool(
+  client: Client,
+  input: Pick<CallMcpToolOptions, "toolName" | "arguments" | "signal" | "requestTimeoutMs">,
+): Promise<McpClientToolResult> {
+  const requestTimeout = createProviderTimeout(input.signal, input.requestTimeoutMs);
+  try {
+    return await client.callTool(
+      {
+        name: input.toolName,
+        arguments: input.arguments,
+      },
+      { signal: requestTimeout.signal, timeout: input.requestTimeoutMs },
+    );
+  } finally {
+    requestTimeout.cleanup();
+  }
 }
 
 async function limitMcpResponse(response: Response, service: string, maxBytes: number) {
@@ -253,7 +262,7 @@ async function listAllStreamableHttpMcpTools(client: Client, input: McpToolOptio
   return tools;
 }
 
-function normalizeMcpToolResult(service: string, toolName: string, result: McpClientToolResult) {
+export function normalizeMcpToolResult(service: string, toolName: string, result: McpClientToolResult): unknown {
   if ("content" in result && result.isError) {
     const message = formatMcpToolContent(result);
     if (message.startsWith("MCP error -32601:") || message.startsWith("MCP error -32602:")) {

@@ -1047,6 +1047,15 @@
     "retry": "Check again"
   },
   "customMcp": {
+    "execution": "Tool overrides (JSON)",
+    "defaults": "Defaults are 60 seconds per request, file storage above 256 KiB and confirmation for writes and destructive operations. Clear this field to restore defaults.",
+    "copyFrom": "Custom Remote MCP connection name (optional)",
+    "load": "Load parameters",
+    "endpointMismatch": "The two MCP endpoints must match.",
+    "noOverrides": "No overrides match the synced tools.",
+    "review": "Review the draft before saving, especially read permissions. Credentials and grants stay unchanged.",
+    "saved": "MCP settings saved.",
+    "discard": "Discard draft",
     "service": "Service identifier",
     "serviceHelp": "Lowercase letters, digits, underscores or hyphens. Cannot be changed after creation.",
     "add": "Add MCP service",

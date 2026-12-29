@@ -7,11 +7,11 @@ import type {
 import type { CustomMcpAuthorization } from "./authorization.ts";
 import type { CustomMcpPaginationRules, CustomMcpPaginationRule } from "./pagination.ts";
 import type { CustomMcpToolDescriptor } from "./tool-contract.ts";
-import type { CallToolResult, Client, Tool } from "@modelcontextprotocol/client";
+import type { Client, Tool } from "@modelcontextprotocol/client";
 
 import { ProtocolError, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
 import { createHash } from "node:crypto";
-import { optionalInteger, optionalRecord, optionalString, requiredString } from "../../core/cast.ts";
+import { optionalRecord, requiredString } from "../../core/cast.ts";
 import { assertPublicHttpUrl, isPrivateNetworkAccessAllowed } from "../../core/request.ts";
 import { withMcpClient } from "../mcp-client.ts";
 import {
@@ -22,11 +22,20 @@ import {
 } from "../provider-runtime.ts";
 import { assertNoCustomMcpTokenEcho, containsCustomMcpToken, readCustomMcpAuthorization } from "./authorization.ts";
 import {
+  defaultRequestTimeoutMs,
+  minRequestTimeoutMs,
+  maxRequestTimeoutMs,
+  defaultInlineResultMaxBytes,
+  minInlineResultMaxBytes,
+  maxInlineResultMaxBytes,
+} from "./limits.ts";
+import {
   callPaginatedCustomMcpTool,
   prepareCustomMcpPaginationArguments,
   readCustomMcpPaginationControl,
   readCustomMcpPaginationRules,
 } from "./pagination.ts";
+import { assertCustomMcpResult } from "./response.ts";
 import { processCustomMcpResult } from "./result.ts";
 import {
   authorizeCustomMcpTool,
@@ -35,12 +44,6 @@ import {
   validateCustomMcpToolArguments,
 } from "./tool-contract.ts";
 
-const defaultRequestTimeoutMs = 60_000;
-const minRequestTimeoutMs = 1_000;
-const maxRequestTimeoutMs = 15 * 60_000;
-const defaultInlineResultMaxBytes = 256 * 1024;
-const minInlineResultMaxBytes = 4 * 1024;
-const maxInlineResultMaxBytes = 16 * 1024 * 1024;
 const maxFallbackEndpointCount = 10;
 const maxToolTimeoutCount = 1_000;
 const toolCatalogCacheTtlMs = 5 * 60_000;
@@ -222,10 +225,7 @@ export async function callCustomMcpTool(
       );
       assertNoCustomMcpTokenEcho(result, context.authorization);
       if (!("toolResult" in result)) {
-        assertCustomMcpToolSucceeded(result, toolName);
-        if (descriptor.operationType !== "read") {
-          assertCustomMcpWriteResultConsistent(result, toolName);
-        }
+        assertCustomMcpResult(result, toolName, descriptor.operationType);
       }
       return result;
     };
@@ -274,100 +274,6 @@ function trimToolCatalogCache(): void {
     if (!oldestKey) return;
     toolCatalogCache.delete(oldestKey);
   }
-}
-
-function assertCustomMcpToolSucceeded(result: CallToolResult, toolName: string): void {
-  const payload = readCustomMcpToolPayload(result);
-  if (!result.isError && payload?.success !== false) return;
-
-  const remoteCode = optionalString(payload?.code);
-  const remoteStatus = optionalInteger(payload?.status_code) ?? optionalInteger(payload?.status);
-  const status = remoteCode === "STALE_TICKET_SNAPSHOT" ? 409 : normalizeRemoteErrorStatus(remoteStatus);
-  const message =
-    optionalString(payload?.error) ??
-    optionalString(payload?.message) ??
-    optionalString(payload?.detail) ??
-    `Custom MCP tool ${toolName} returned an error`;
-  throw new ProviderRequestError(status, message, {
-    remoteCode,
-    remoteStatus,
-    result,
-  });
-}
-
-function assertCustomMcpWriteResultConsistent(result: CallToolResult, toolName: string): void {
-  const payload = readCustomMcpToolPayload(result);
-  if (payload?.success !== true) return;
-  const diff = optionalRecord(payload.diff);
-  const after = optionalRecord(payload.after);
-  if (!diff || !after) return;
-
-  const mismatches: Record<string, { expected: unknown; actual: unknown }> = {};
-  for (const [field, value] of Object.entries(diff)) {
-    const change = optionalRecord(value);
-    if (!change || !Object.hasOwn(change, "after") || !Object.hasOwn(after, field)) continue;
-    if (!jsonValuesEqual(change.after, after[field])) {
-      mismatches[field] = { expected: change.after, actual: after[field] };
-    }
-  }
-  const fields = Object.keys(mismatches);
-  if (fields.length === 0) return;
-  throw new ProviderRequestError(
-    502,
-    `Custom MCP tool ${toolName} reported success but returned an inconsistent after snapshot.`,
-    {
-      reason: "remote_result_inconsistent",
-      fields,
-      mismatches,
-    },
-  );
-}
-
-function readCustomMcpToolPayload(result: CallToolResult): Record<string, unknown> | undefined {
-  let payload = optionalRecord(result.structuredContent);
-  if (!payload) {
-    for (const block of result.content ?? []) {
-      if (block.type !== "text") continue;
-      try {
-        payload = optionalRecord(JSON.parse(block.text));
-      } catch {
-        continue;
-      }
-      if (payload) break;
-    }
-  }
-  for (let depth = 0; payload && depth < 3; depth += 1) {
-    if (Object.hasOwn(payload, "success") || Object.hasOwn(payload, "diff") || Object.hasOwn(payload, "code")) {
-      return payload;
-    }
-    payload = optionalRecord(payload.result) ?? optionalRecord(payload.data);
-  }
-  return payload;
-}
-
-function normalizeRemoteErrorStatus(status: number | undefined): number {
-  return status !== undefined && status >= 400 && status < 500 ? status : 502;
-}
-
-function jsonValuesEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => jsonValuesEqual(value, right[index]))
-    );
-  }
-  const leftRecord = optionalRecord(left);
-  const rightRecord = optionalRecord(right);
-  if (!leftRecord || !rightRecord) return false;
-  const leftKeys = Object.keys(leftRecord).sort();
-  const rightKeys = Object.keys(rightRecord).sort();
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((key, index) => key === rightKeys[index] && jsonValuesEqual(leftRecord[key], rightRecord[key]))
-  );
 }
 
 async function listAllCustomMcpTools(client: Client, context: CustomMcpContext): Promise<Tool[]> {

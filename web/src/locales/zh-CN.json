@@ -1047,6 +1047,15 @@
     "retry": "重新检查"
   },
   "customMcp": {
+    "execution": "工具参数覆盖（JSON）",
+    "defaults": "默认请求超时 60 秒，超过 256 KiB 的结果转存为文件，写入和破坏性操作需要确认。清空后保存可恢复默认值。",
+    "copyFrom": "已有 Custom Remote MCP 连接名（可选）",
+    "load": "带入参数",
+    "endpointMismatch": "两个 MCP 的服务地址必须完全一致。",
+    "noOverrides": "没有与已同步工具匹配的自定义参数。",
+    "review": "保存前请核对草稿，尤其是标为只读的工具。凭证和授权不会复制。",
+    "saved": "MCP 设置已保存。",
+    "discard": "放弃草稿",
     "service": "服务标识",
     "serviceHelp": "使用小写字母、数字、下划线或连字符，创建后不可修改。",
     "add": "添加 MCP 服务",

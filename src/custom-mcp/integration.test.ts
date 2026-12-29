@@ -13,7 +13,14 @@ import { SqliteRuntimeDatabase } from "../server/storage/sqlite/runtime-store.ts
 let database: SqliteRuntimeDatabase;
 let secretCodec: PlainTextSecretCodec;
 let apps: ConnectApp[];
-let tools: { name: string; description: string; inputSchema: Record<string, unknown> }[];
+let tools: {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: Record<string, boolean>;
+}[];
+let remoteInputs: Record<string, unknown>[];
+let toolResult: (args: Record<string, unknown>) => unknown;
 let unavailable: boolean;
 let toolCalls: { name: string; authorization: string | null }[];
 
@@ -58,10 +65,13 @@ beforeEach(() => {
   apps = [];
   unavailable = false;
   toolCalls = [];
+  remoteInputs = [];
+  toolResult = (args) => ({ content: [{ type: "text", text: args.query }], structuredContent: { query: args.query } });
   tools = [
     {
       name: "find_items",
       description: "Find inventory items",
+      annotations: { readOnlyHint: true },
       inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
     },
   ];
@@ -81,10 +91,8 @@ beforeEach(() => {
     else if (request.method === "tools/list") result = { tools };
     else if (request.method === "tools/call") {
       toolCalls.push({ name: request.params.name, authorization: new Headers(init.headers).get("authorization") });
-      result = {
-        content: [{ type: "text", text: request.params.arguments.query }],
-        structuredContent: { query: request.params.arguments.query },
-      };
+      remoteInputs.push(request.params.arguments);
+      result = await toolResult(request.params.arguments);
     } else throw new Error(`Unexpected method ${request.method}`);
     return Response.json({ jsonrpc: "2.0", id: request.id, result });
   });
@@ -163,6 +171,263 @@ it("discovers tools, refreshes another instance, searches and executes ordinary 
   ).toBe(404);
   await request(app, `/api/custom-mcp/${record.service}`, "DELETE");
   expect((await request(other, "/api/actions")).headers.get("cloudflare-cdn-cache-control")).toBe("no-store");
+});
+
+it("publishes pagination controls without changing the remote schema and resumes a bounded offset collection", async () => {
+  const app = await createApp();
+  const second = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    properties: { cursor: { type: "integer" }, limit: { type: "integer", maximum: 2 } },
+    additionalProperties: false,
+  };
+  toolResult = ({ cursor, limit }) => {
+    const urls = ["a", "b", "c", "d", "e"].slice(Number(cursor), Number(cursor) + Number(limit));
+    return { content: [], structuredContent: { data: { urls, total: 5, next_cursor: Number(cursor) + urls.length } } };
+  };
+  const record = await add(app);
+  const path = `/api/custom-mcp/${record.service}`;
+  const update = { displayName: record.displayName, enabled: true };
+  const executionOptions = {
+    requestTimeoutMs: 90000,
+    paginationRules: {
+      find_items: {
+        mode: "offset",
+        requestOffsetField: "cursor",
+        requestLimitField: "limit",
+        responseItemsPath: "data.urls",
+        responseNextCursorPath: "data.next_cursor",
+        responseTotalPath: "data.total",
+        maxPages: 2,
+      },
+    },
+  };
+  const patched = await request(app, path, "PATCH", { ...update, executionOptions });
+  expect(await patched.json()).toMatchObject({
+    executionOptions,
+    actions: [{ inputSchema: { properties: { pagination: { type: "object" } } } }],
+  });
+  expect(
+    (await request(second, path, "PATCH", { ...update, executionOptions: null, revision: record.revision })).status,
+  ).toBe(409);
+  await request(second, path, "PATCH", update);
+  await request(app, path + "/sync", "POST", {});
+  const stored = (await database.customMcpStore.list())[0];
+  expect(stored.executionOptions).toMatchObject(executionOptions);
+  expect(stored.actions[0].inputSchema).toEqual(tools[0].inputSchema);
+  const call = (pagination: unknown) =>
+    request(second, `/v1/actions/${record.service}.find_items`, "POST", { input: { pagination } }, "runtime");
+  const first = await (await call({ mode: "all", pageSize: 2, maxPages: 4 })).json();
+  const key = "io.oomol.open-connector/pagination";
+  expect(first).toMatchObject({
+    success: true,
+    data: { data: { urls: ["a", "b", "c", "d"] }, [key]: { pagesFetched: 2, hasMore: true, remainingRecords: 1 } },
+  });
+  const last = await (await call({ cursor: first.data[key].nextCursor, pageSize: 2 })).json();
+  expect(last.data).toMatchObject({ data: { urls: ["e"] }, [key]: { hasMore: false } });
+  expect((await call({ mode: "all", pageSize: 3 })).status).toBe(400);
+  expect(remoteInputs).toEqual([
+    { cursor: 0, limit: 2 },
+    { cursor: 2, limit: 2 },
+    { cursor: 4, limit: 2 },
+  ]);
+  const reset = await (await request(app, path, "PATCH", { ...update, executionOptions: null })).json();
+  expect(reset.actions[0].inputSchema).toEqual(tools[0].inputSchema);
+  expect(reset.executionOptions).toBeUndefined();
+});
+
+it("requires explicit confirmation for unannotated and mutating tools and removes only local controls", async () => {
+  const app = await createApp();
+  tools[0].annotations = undefined;
+  tools[0].inputSchema = {
+    type: "object",
+    properties: { query: { type: "string" }, confirmOperation: { type: "boolean" } },
+    required: ["query", "confirmOperation"],
+    additionalProperties: false,
+  };
+  const record = await add(app);
+  const id = record.actions[0].id;
+  const call = (input: unknown) => request(app, `/v1/actions/${id}`, "POST", { input }, "runtime");
+  const remote = { query: "update", confirmOperation: true };
+  expect(record.actions[0]).toMatchObject({
+    operationType: "destructive",
+    inputSchema: { properties: { _confirmOperation: { const: "destructive" } } },
+  });
+  expect((await call(remote)).status).toBe(400);
+  expect((await call({ ...remote, _confirmOperation: "write" })).status).toBe(400);
+  expect(toolCalls).toHaveLength(0);
+  const url = `/api/custom-mcp/${record.service}`;
+  const updates = { displayName: record.displayName, enabled: true };
+  const config = { ...updates, executionOptions: { toolOperationTypes: { find_items: "write" } } };
+  expect((await request(app, url, "PATCH", config, "runtime")).status).toBe(401);
+  const saved = await (await request(app, url, "PATCH", config)).json();
+  expect(saved.actions[0].operationType).toBe("write");
+  expect((await call({ ...remote, _confirmOperation: "write" })).status).toBe(200);
+  expect(remoteInputs).toEqual([remote]);
+  toolResult = () => ({
+    content: [],
+    structuredContent: { success: true, diff: { title: { after: "expected" } }, after: { title: "different" } },
+  });
+  const mismatch = await call({ ...remote, _confirmOperation: "write" });
+  expect(await mismatch.json()).toMatchObject({
+    success: false,
+    errorCode: "provider_error",
+    data: { status: 502, details: { reason: "remote_result_inconsistent" } },
+  });
+  const cleared = await (await request(app, url, "PATCH", { ...updates, executionOptions: null })).json();
+  expect(cleared.actions).toEqual(record.actions);
+});
+
+it("rejects pagination before dispatch if a resync changes a read tool into a write", async () => {
+  const app = await createApp();
+  const record = await add(app);
+  const path = `/api/custom-mcp/${record.service}`;
+  const executionOptions = {
+    paginationRules: { find_items: { mode: "page", requestPageField: "page", responseItemsPath: "items" } },
+  };
+  expect(
+    (await request(app, path, "PATCH", { displayName: record.displayName, enabled: true, executionOptions })).status,
+  ).toBe(200);
+  tools[0].annotations = { destructiveHint: false };
+  const synced = await (await request(app, path + "/sync", "POST", {})).json();
+  expect(synced.actions[0].inputSchema.properties).not.toHaveProperty("pagination");
+  const input = { query: "item", confirmOperation: "write", pagination: { mode: "all" } };
+  expect((await request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime")).status).toBe(400);
+  expect(remoteInputs).toEqual([]);
+});
+
+it("checks the configured operation against the actual connection grant before execution", async () => {
+  const app = await createApp();
+  tools[0].annotations = { destructiveHint: false };
+  const record = await add(app, { type: "headers", headers: [{ name: "Authorization", prefix: "Bearer " }] });
+  const connection = await (
+    await request(app, `/api/connections/${record.service}`, "PUT", {
+      authType: "custom_credential",
+      connectionName: "default",
+      values: { Authorization: "fixture" },
+    })
+  ).json();
+  const id = record.service + ".find_items";
+  const key = await new RuntimeTokenService(database.runtimeTokenStore).createToken("Limited", {
+    allowedActions: [id],
+    blockedActions: [],
+    allowedProxies: [],
+    allowedConnections: [connection.id],
+    connectionPermissions: [{ connectionId: connection.id, access: "read" }],
+  });
+  const call = (input: unknown) => request(app, `/v1/actions/${id}`, "POST", { input }, key.token);
+  expect((await call({ query: "item", confirmOperation: "write" })).status).toBe(403);
+  expect(toolCalls).toHaveLength(0);
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: { toolOperationTypes: { find_items: "read" } },
+  });
+  expect(patch.status).toBe(200);
+  expect((await call({ query: "item" })).status).toBe(200);
+  expect(remoteInputs).toEqual([{ query: "item" }]);
+});
+
+it.each([
+  { timeout: undefined, toolTimeout: undefined, duration: 45000, ok: true },
+  { timeout: undefined, toolTimeout: undefined, duration: 61000, ok: false },
+  { timeout: 90000, toolTimeout: undefined, duration: 80000, ok: true },
+  { timeout: 60000, toolTimeout: 120000, duration: 110000, ok: true },
+  { timeout: 60000, toolTimeout: 300000, duration: 290000, ok: true },
+  { timeout: 120000, toolTimeout: 1000, duration: 2000, ok: false },
+])(
+  "applies service timeout $timeout and tool timeout $toolTimeout to a $duration ms request",
+  async ({ timeout, toolTimeout, duration, ok }) => {
+    const app = await createApp();
+    const response = await request(app, "/api/custom-mcp", "POST", {
+      displayName: "Inventory",
+      endpoint: "https://mcp.example.com/mcp",
+      auth: { type: "none" },
+      executionOptions: {
+        requestTimeoutMs: timeout,
+        toolTimeouts: toolTimeout ? { find_items: toolTimeout } : undefined,
+      },
+    });
+    expect(response.status).toBe(201);
+    const started = Promise.withResolvers<void>();
+    toolResult = async () => {
+      started.resolve();
+      await new Promise<void>((resolve) => setTimeout(resolve, duration));
+      return { content: [], structuredContent: { finished: true } };
+    };
+    vi.useFakeTimers();
+    try {
+      const pending = request(app, "/v1/actions/inventory.find_items", "POST", { input: { query: "slow" } }, "runtime");
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(duration);
+      const result = await (await pending).json();
+      expect(result).toMatchObject(
+        ok ? { success: true, data: { finished: true } } : { success: false, data: { status: 504 } },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps native JSON for small results and stores large results as MCP resource links by default", async () => {
+  const app = await createApp();
+  const record = await add(app);
+  const call = () =>
+    request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
+  expect((await (await call()).json()).data).toEqual({ query: "data" });
+  const create = vi.spyOn(TransitFileService.prototype, "create").mockImplementation(async (file) => ({
+    fileId: "stored",
+    downloadUrl: "https://connector.example/api/files/stored",
+    name: file.name,
+    sizeBytes: file.size,
+    mimeType: file.type,
+  }));
+  try {
+    toolResult = () => ({ content: [], structuredContent: { text: "x".repeat(270000) } });
+    const result = await (await call()).json();
+    expect(result.data.content).toContainEqual(
+      expect.objectContaining({ type: "resource_link", uri: "https://connector.example/api/files/stored" }),
+    );
+    expect(create).toHaveBeenCalledOnce();
+    toolResult = () => ({
+      content: [{ type: "image", mimeType: "image/png", data: "YQ==" }],
+      structuredContent: { caption: "test" },
+    });
+    const media = await (await call()).json();
+    expect(media.data).toMatchObject({
+      content: [{ type: "image", data: "YQ==" }],
+      structuredContent: { caption: "test" },
+    });
+  } finally {
+    create.mockRestore();
+  }
+});
+
+it("rejects invalid execution parameters before storing a service", async () => {
+  const app = await createApp();
+  for (const executionOptions of [
+    { requestTimeoutMs: 999 },
+    { toolTimeouts: { find_items: 900001 } },
+    { inlineResultMaxBytes: 10 },
+    { toolOperationTypes: { find_items: "ignore" } },
+    { requireConfirmation: false },
+    { paginationRules: { find_items: { mode: "page", responseItemsPath: "items" } } },
+    {
+      paginationRules: {
+        find_items: { mode: "page", requestPageField: "page", responseItemsPath: "data.__proto__.items" },
+      },
+    },
+  ]) {
+    const result = await request(app, "/api/custom-mcp", "POST", {
+      displayName: "Items",
+      endpoint: "https://mcp.example.com/mcp",
+      auth: { type: "none" },
+      executionOptions,
+    });
+    expect(result.status).toBe(400);
+  }
+  expect(await database.customMcpStore.list()).toEqual([]);
 });
 
 it("uses the selected connection and enforces connection grants without falling back to the sync credential", async () => {

@@ -1047,6 +1047,15 @@
     "retry": "重新檢查"
   },
   "customMcp": {
+    "execution": "自訂工具參數（JSON）",
+    "defaults": "預設請求逾時為 60 秒，超過 256 KiB 的結果會存為檔案，寫入及破壞性操作需要確認。清空後儲存可還原預設值。",
+    "copyFrom": "已有的 Custom Remote MCP 連線名稱（選填）",
+    "load": "帶入參數",
+    "endpointMismatch": "兩個 MCP 服務的網址必須完全相同。",
+    "noOverrides": "沒有符合已同步工具的自訂參數。",
+    "review": "儲存前請檢查草稿，尤其是標示為唯讀的工具。不會複製憑證和授權。",
+    "saved": "已儲存 MCP 設定。",
+    "discard": "捨棄草稿",
     "service": "服務識別碼",
     "serviceHelp": "使用小寫字母、數字、底線或連字號，建立後無法修改。",
     "add": "新增 MCP 服務",
