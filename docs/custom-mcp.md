@@ -18,7 +18,7 @@ The endpoint uses the existing deployment network policy. Private instance addre
 
 Connection secrets and OAuth client configuration use the existing secret codec. Configure `OOMOL_CONNECT_ENCRYPTION_KEY` to encrypt stored credentials.
 
-OpenConnector rejects tool definitions and results that contain a configured header credential or OAuth access token in plain text. It checks individual fields, consecutive text fragments (including embedded resource text), and string arrays. It checks each page and the combined result before returning content or writing transit files. A rejected discovery leaves the last successful tool list in place.
+OpenConnector rejects tool definitions and results that contain a configured header credential or OAuth access token in plain text. Before returning content or writing transit files, it checks each page and the combined result for credentials spanning consecutive text blocks, embedded resource text, JSON string values or property names. It scans names and values together and separately in traversal order, including inside JSON objects and arrays supplied as MCP text or embedded resource text. A rejected discovery leaves the last successful tool list in place.
 
 ## Tool discovery
 

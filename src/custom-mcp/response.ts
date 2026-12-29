@@ -7,28 +7,69 @@ import { ProviderRequestError, providerResponseError } from "../providers/provid
 /** Check parsed strings and object keys before any remote content is forwarded, logged or stored. */
 export function containsMcpCredential(value: unknown, tokens: readonly string[]): boolean {
   if (!tokens.length) return false;
+  if (containsCredentialInFields(value, tokens)) return true;
+
+  // Tools may supply their structured result as JSON text. Inspect one layer
+  // of MCP content without recursively decoding arbitrary nested strings.
+  const content = optionalRecord(value)?.content;
+  if (!Array.isArray(content)) return false;
+  for (const item of content) {
+    const block = optionalRecord(item);
+    const text = block?.type === "resource" ? optionalRecord(block.resource)?.text : block?.text;
+    const payload = parseMcpJsonContent(optionalRawString(text));
+    if (payload !== undefined && containsCredentialInFields(payload, tokens)) return true;
+  }
+  return false;
+}
+
+function parseMcpJsonContent(text: string | undefined): unknown {
+  if (!text || !/^\s*(?:\{|\[)/.test(text)) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function containsCredentialInFields(value: unknown, tokens: readonly string[]): boolean {
   const overlap = Math.max(...tokens.map((token) => token.length)) - 1;
   const matches = (text: string): boolean => tokens.some((token) => token.length > 0 && text.includes(token));
 
-  function scan(entry: unknown): boolean {
-    if (typeof entry === "string") return matches(entry);
-    if (!entry || typeof entry !== "object") return false;
-    if (!Array.isArray(entry)) return Object.entries(entry).some(([key, child]) => matches(key) || scan(child));
-
-    // Text and embedded resource blocks form one logical stream even with media
-    // between them. Keep only the suffix that can complete a token in a later block.
+  // Each stream keeps at most one credential's worth of overlap. The full
+  // fragment is checked separately, so large results never need to be joined.
+  function boundaryScanner(): (fragment: string) => boolean {
     let tail = "";
+    return (fragment) => {
+      if (!fragment || overlap <= 0) return false;
+      if (tail && matches(tail + fragment.slice(0, overlap))) return true;
+      tail = fragment.length >= overlap ? fragment.slice(-overlap) : (tail + fragment).slice(-overlap);
+      return false;
+    };
+  }
+
+  // Preserve traversal order both with and without the intervening field names.
+  const acrossFields = boundaryScanner();
+  const acrossValues = boundaryScanner();
+  const acrossKeys = boundaryScanner();
+  function scan(entry: unknown): boolean {
+    if (typeof entry === "string") return matches(entry) || acrossFields(entry) || acrossValues(entry);
+    if (!entry || typeof entry !== "object") return false;
+    if (!Array.isArray(entry)) {
+      return Object.entries(entry).some(
+        ([key, child]) => matches(key) || acrossFields(key) || acrossKeys(key) || scan(child),
+      );
+    }
+
+    // Media and block metadata can separate adjacent pieces of visible text.
+    const acrossText = boundaryScanner();
     for (const item of entry) {
       if (scan(item)) return true;
-      if (overlap <= 0) continue;
       const block = optionalRecord(item);
       const fragment =
         optionalRawString(item) ??
         optionalRawString(block?.text) ??
         optionalRawString(optionalRecord(block?.resource)?.text);
-      if (!fragment) continue;
-      if (tail && matches(tail + fragment.slice(0, overlap))) return true;
-      tail = fragment.length >= overlap ? fragment.slice(-overlap) : (tail + fragment).slice(-overlap);
+      if (fragment && acrossText(fragment)) return true;
     }
     return false;
   }
@@ -99,11 +140,7 @@ function readCustomMcpToolPayload(result: CallToolResult): Record<string, unknow
   if (!payload) {
     for (const block of result.content ?? []) {
       if (block.type !== "text") continue;
-      try {
-        payload = optionalRecord(JSON.parse(block.text));
-      } catch {
-        continue;
-      }
+      payload = optionalRecord(parseMcpJsonContent(block.text));
       if (payload) break;
     }
   }

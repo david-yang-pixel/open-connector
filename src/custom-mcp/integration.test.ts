@@ -794,7 +794,7 @@ it("rejects echoed header credentials before forwarding results, reporting error
   const call = () =>
     request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
   const image = { type: "image", mimeType: "image/png", data: "YQ==" };
-  const structuredContent = { caption: "test" };
+  const structuredContent = { caption: "test", details: { first: "fixture-", second: "public output" } };
   const content = [{ type: "text", text: "fixture-" }, image, { type: "text", text: "public output" }];
   toolResult = () => ({ content, structuredContent });
   expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
@@ -831,50 +831,83 @@ it("rejects echoed header credentials before forwarding results, reporting error
   }
 });
 
-it.each(["text", "resource", "oversized", "metadata"])(
-  "rejects fragmented credentials in %s content before forwarding or storage",
-  async (kind) => {
-    const app = await createApp();
-    const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
-    const token = "fixture-fragmented-credential";
-    const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
-      authType: "custom_credential",
-      connectionName: "default",
-      values: { "X-Private": token },
-    });
-    expect(saved.status).toBe(200);
-    const parts = [token.slice(0, 6), token.slice(6, 18), token.slice(18)];
-    const image = { type: "image", mimeType: "image/png", data: "YQ==" };
-    const first = { type: "text", text: `${kind === "oversized" ? "x".repeat(270000) : "prefix "}${parts[0]}` };
-    const middle =
-      kind === "resource"
-        ? { type: "resource", resource: { uri: "urn:fixture:result", text: parts[1] } }
-        : { type: "text", text: parts[1] };
-    const last = { type: "text", text: `${parts[2]} suffix` };
-    toolResult = () => ({
-      content:
-        kind === "metadata" ? [image] : kind === "oversized" ? [first, middle, last] : [first, image, middle, last],
-      structuredContent: { caption: "safe" },
-      _meta: kind === "metadata" ? { trace: parts } : undefined,
-    });
-    const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
-    try {
-      const response = await request(
-        app,
-        `/v1/actions/${record.service}.find_items`,
-        "POST",
-        { input: { query: "data" } },
-        "runtime",
-      );
-      const failure = await response.json();
-      expect(create).not.toHaveBeenCalled();
-      expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
-      for (const part of parts) expect(JSON.stringify(failure)).not.toContain(part);
-    } finally {
-      create.mockRestore();
+it.each([
+  "text",
+  "resource",
+  "oversized",
+  "metadata",
+  "object fields",
+  "nested fields",
+  "object keys",
+  "key and value",
+  "JSON text",
+  "JSON resource",
+  "stored fields",
+])("rejects fragmented credentials in %s content before forwarding or storage", async (kind) => {
+  const app = await createApp();
+  const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+  const token = "fixture-fragmented-credential";
+  const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+    authType: "custom_credential",
+    connectionName: "default",
+    values: { "X-Private": token },
+  });
+  expect(saved.status).toBe(200);
+  const parts = [token.slice(0, 6), token.slice(6, 18), token.slice(18)];
+  const image = { type: "image", mimeType: "image/png", data: "YQ==" };
+  const first = { type: "text", text: `${kind === "oversized" ? "x".repeat(270000) : "prefix "}${parts[0]}` };
+  const middle =
+    kind === "resource"
+      ? { type: "resource", resource: { uri: "urn:fixture:result", text: parts[1] } }
+      : { type: "text", text: parts[1] };
+  const last = { type: "text", text: `${parts[2]} suffix` };
+  toolResult = () => {
+    const safe = { content: [image], structuredContent: { caption: "safe" } };
+    switch (kind) {
+      case "metadata":
+        return { ...safe, _meta: { trace: parts } };
+      case "object fields":
+        return { ...safe, _meta: { first: token.slice(0, 12), second: token.slice(12) } };
+      case "nested fields":
+        return { ...safe, _meta: { first: [parts[0]], details: { middle: parts[1], last: parts[2] } } };
+      case "object keys":
+        return { ...safe, _meta: { [parts[0]]: true, [parts[1]]: true, [parts[2]]: true } };
+      case "key and value":
+        return { ...safe, _meta: { [parts[0]]: parts[1] + parts[2] } };
+      case "JSON text":
+        return { content: [{ type: "text", text: JSON.stringify({ first: parts[0], rest: parts.slice(1) }) }] };
+      case "JSON resource":
+        return {
+          content: [{ type: "resource", resource: { uri: "urn:fixture:result", text: JSON.stringify(parts) } }],
+        };
+      case "stored fields":
+        return {
+          content: [],
+          structuredContent: { first: "x".repeat(270000) + parts[0], middle: parts[1], last: parts[2] },
+        };
+      case "oversized":
+        return { ...safe, content: [first, middle, last] };
+      default:
+        return { ...safe, content: [first, image, middle, last] };
     }
-  },
-);
+  };
+  const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+  try {
+    const response = await request(
+      app,
+      `/v1/actions/${record.service}.find_items`,
+      "POST",
+      { input: { query: "data" } },
+      "runtime",
+    );
+    const failure = await response.json();
+    expect(create).not.toHaveBeenCalled();
+    expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+    for (const part of parts) expect(JSON.stringify(failure)).not.toContain(part);
+  } finally {
+    create.mockRestore();
+  }
+});
 
 it("checks each native MCP page and retains the prior catalog when a tool description contains a credential", async () => {
   const app = await createApp();
