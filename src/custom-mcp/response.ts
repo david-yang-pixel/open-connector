@@ -21,15 +21,17 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
     const resource = block.type === "resource" ? optionalRecord(block.resource) : undefined;
     envelopes.set(block, inline ? "data" : undefined);
     if (resource) envelopes.set(resource, "blob");
+    const uri = optionalRawString(block.type === "resource_link" ? block.uri : resource?.uri);
+    if (uri && containsResourceCredential(uri, fragments)) return true;
     const encoded = optionalRawString(inline ? block.data : resource?.blob);
     if (!encoded) continue;
     const bytes = decodeMcpMedia(encoded, String(block.type));
-    if (fragments.some((parts) => parts.scanMedia(bytes))) return true;
+    if (fragments.some((parts) => parts.scanDecoded(bytes, "media"))) return true;
   }
 
   // The same result-wide matches span fields, JSON in text and decoded media.
-  // Skip cross-field work entirely when no binary fragment matches a credential.
-  const mixed = fragments.filter((parts) => parts.hasMedia);
+  // Skip cross-field work when no decoded URI or media fragment matches.
+  const mixed = fragments.filter((parts) => parts.hasDecodedFragments);
   const scanRaw = createCredentialScanner(tokens, mixed, envelopes);
   if (scanRaw(value)) return true;
 
@@ -42,6 +44,48 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
     if (scanDecoded(payload === undefined ? text : payload)) return true;
   }
   return mixed.some((parts) => parts.matches());
+}
+
+/** Only parse the supplied resource identifier. Never fetch a linked resource. */
+function containsResourceCredential(uri: string, fragments: readonly McpCredentialFragments[]): boolean {
+  function check(value: string, source: "uri" | "path" | "queryName" | "queryValue" = "uri"): boolean {
+    if (!value) return false;
+    const bytes = Buffer.from(value);
+    return fragments.some((parts) => parts.scanDecoded(bytes, source));
+  }
+
+  // Scan the original spelling as well as the URL parser's normalized view.
+  if (uri.includes("%") && check(decodeUriText(uri))) return true;
+  if (!URL.canParse(uri)) return false;
+  const url = new URL(uri);
+  if (check(decodeUriText(url.username)) || check(decodeUriText(url.password)) || check(url.hostname)) return true;
+  if (check(decodeUriText(url.hash.slice(1)))) return true;
+  for (const [name, value] of url.searchParams) {
+    if (check(name, "queryName") || check(value, "queryValue")) return true;
+  }
+  if (url.protocol === "data:") {
+    const comma = url.pathname.indexOf(",");
+    if (comma < 0) return false;
+    const payload = decodeUriText(url.pathname.slice(comma + 1));
+    if (!/;base64$/i.test(url.pathname.slice(0, comma))) return check(payload);
+    const bytes = decodeMcpMedia(payload, "resource");
+    return fragments.some((parts) => parts.scanDecoded(bytes, "media"));
+  }
+  for (const [segment] of url.pathname.matchAll(/[^/]+/g)) {
+    if (check(decodeUriText(segment), "path")) return true;
+  }
+  return false;
+}
+
+function decodeUriText(value: string): string {
+  if (!value.includes("%")) return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    // A malformed escape elsewhere must not hide valid escapes. Use the
+    // platform's forgiving decoder, preserving literal plus and ampersand.
+    return new URLSearchParams("v=" + value.replaceAll("+", "%2B").replaceAll("&", "%26")).get("v") ?? value;
+  }
 }
 
 /** Use the same bytes for credential checks and transit file uploads. */

@@ -832,6 +832,69 @@ it("rejects echoed header credentials before forwarding results, reporting error
 });
 
 it.each([
+  "query value",
+  "query name",
+  "path",
+  "fragment",
+  "embedded text",
+  "embedded blob",
+  "file name",
+  "metadata",
+  "media",
+  "data URI",
+])("checks decoded resource URIs in %s before forwarding or writing files", async (kind) => {
+  const app = await createApp();
+  const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+  const token = "fixture+uri/part=42";
+  const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+    authType: "custom_credential",
+    connectionName: "default",
+    values: { "X-Private": token },
+  });
+  expect(saved.status).toBe(200);
+  const call = () =>
+    request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
+  const encoded = encodeURIComponent(token);
+  const origin = "https://files.example.com";
+  const link = (uri: string) => ({ type: "resource_link", name: "report", uri });
+  const structuredContent = { caption: "safe" };
+  const content = [link(origin + "/%E2%9C%93?name=public+report%2B1#section%202")];
+  toolResult = () => ({ content, structuredContent });
+  expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
+
+  const result = (...content: unknown[]) => ({ content, structuredContent });
+  const cases: Record<string, () => unknown> = {
+    "query value": () => result(link(origin + "/?bad=%zz&ref=public&ref=" + encoded)),
+    "query name": () => result(link(origin + "/?" + encoded + "=1")),
+    path: () => result(link(origin + "/reports/" + encoded + "/data")),
+    fragment: () => result(link(origin + "/report#" + encoded)),
+    "embedded text": () => result({ type: "resource", resource: { uri: "urn:report:" + encoded, text: "public" } }),
+    "embedded blob": () => result({ type: "resource", resource: { uri: origin + "/?ref=" + encoded, blob: "YQ==" } }),
+    "file name": () =>
+      result({ type: "resource", resource: { uri: origin + "/" + encoded + ".txt", text: "x".repeat(270000) } }),
+    metadata: () => ({ ...result(link(origin + "/?ref=part%3D42")), _meta: { label: "fixture+uri/" } }),
+    media: () =>
+      result(link(origin + "/?ref=fixture%2Buri%2F"), {
+        type: "image",
+        mimeType: "image/png",
+        data: Buffer.from("part=42").toString("base64"),
+      }),
+    "data URI": () => result(link("data:text/plain;base64," + Buffer.from(token).toString("base64"))),
+  };
+  toolResult = cases[kind];
+  const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+  try {
+    const failure = await (await call()).json();
+    expect(create).not.toHaveBeenCalled();
+    expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+    expect(JSON.stringify(failure)).not.toContain("fixture");
+    expect(JSON.stringify(failure)).not.toContain("part");
+  } finally {
+    create.mockRestore();
+  }
+});
+
+it.each([
   "image",
   "audio",
   "blob",

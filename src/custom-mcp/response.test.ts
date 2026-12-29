@@ -23,6 +23,26 @@ it("does not count MCP framing or the base64 copy of a block as an independent f
   expect(containsMcpCredential({ content: [block], _meta: { data: "data" } }, ["datapublic"])).toBe(true);
 });
 
+it.each([
+  "https://files.example/report?ref=fixture+uri%2B%2Fkey",
+  "https://files.example/report?ref=fixture+&ref=uri%2B%2Fkey",
+  "https://files.example/fixture%20/uri%2B%2Fkey",
+  "https://files.example/bad%xx/fixture%20uri%2B%2Fkey#%zz",
+  "https://files.example/report#fixture%20uri%2B%2Fkey",
+  "urn:report:fixture%20uri%2B%2Fkey",
+])("checks resource components without changing the URI %s", (uri) => {
+  const block = { type: "resource_link", uri, name: "report" };
+  expect(containsMcpCredential({ content: [block] }, ["fixture uri+/key"])).toBe(true);
+  expect(containsMcpCredential({ content: [block] }, ["different fixture"])).toBe(false);
+  expect(block.uri).toBe(uri);
+});
+
+it("does not decode a literal plus in a resource path as a space", () => {
+  const content = [{ type: "resource", resource: { uri: "https://files.example/fixture+path%2Fkey", text: "ok" } }];
+  expect(containsMcpCredential({ content }, ["fixture path/key"])).toBe(false);
+  expect(containsMcpCredential({ content }, ["fixture+path/key"])).toBe(true);
+});
+
 it("keeps matches local to one result and one credential", () => {
   const tokens = ["first-secret", "second-private"];
   const content = [image("secret")];
