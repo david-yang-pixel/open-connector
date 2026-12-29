@@ -60,10 +60,10 @@ function controlSchema(remote: JsonSchema): JsonSchema {
         const member = optionalRecord(branch);
         if (member) alternatives.add(member);
       }
-      if (typeof schema.$ref === "string" && schema.$ref.startsWith("#")) {
+      if (typeof schema.$ref === "string") {
         references ??= dereference(remote);
-        const base = new URL(optionalString(remote.$id) ?? optionalString(remote.id) ?? "", initialBaseURI);
-        const target = optionalRecord(references[new URL(schema.$ref, base).href]);
+        const uri = optionalString(schema.__absolute_ref__);
+        const target = uri && optionalRecord(references[uri]);
         if (target) pending.add(target);
       }
     }
@@ -72,7 +72,7 @@ function controlSchema(remote: JsonSchema): JsonSchema {
   visit(alternatives, true);
   const schema: JsonSchema = { type: "object", properties: Object.fromEntries(properties) };
   if (required.size) schema.required = [...required];
-  for (const key of ["$schema", "$id", "$defs", "definitions", "title", "description"]) {
+  for (const key of ["$schema", "$id", "id", "$defs", "definitions", "title", "description"]) {
     if (Object.hasOwn(remote, key)) schema[key] = remote[key];
   }
   if (!remote.patternProperties && remote.additionalProperties !== undefined)
@@ -94,30 +94,40 @@ function preserveRemoteReferences(remote: JsonSchema, published: JsonSchema): Js
   const retained = new Map<JsonSchema, string>();
   const base = new URL(optionalString(remote.$id) ?? optionalString(remote.id) ?? "", initialBaseURI);
   base.hash = "";
+  let hasNestedResource = false;
   for (const [uri, node] of Object.entries(lookup)) {
     if (typeof node !== "object" || !uri.startsWith(base.href + "#/")) continue;
     const pointer = uri.slice(base.href.length);
-    if (pointer.startsWith("#/$defs/") || pointer.startsWith("#/definitions/")) retained.set(node, pointer);
-    else relocated.set(node, root + pointer.slice(1));
+    // A second URI for the same node identifies a separate resource scope.
+    const nested = node.__absolute_uri__ !== uri;
+    if (pointer.startsWith("#/$defs/") || pointer.startsWith("#/definitions/")) {
+      if (nested) retained.set(node, pointer);
+    } else {
+      relocated.set(node, root + pointer.slice(1));
+      if (nested) hasNestedResource = true;
+    }
   }
 
   const redirects = new Map<JsonSchema, string>();
   for (const node of Object.values(lookup)) {
-    if (typeof node !== "object" || !node.$ref || !node.__absolute_ref__) continue;
+    if (typeof node !== "object" || typeof node.$ref !== "string" || typeof node.__absolute_ref__ !== "string")
+      continue;
+    // Nested resources keep their own IDs. Only pointers into the root document
+    // move, and a reference from another resource still needs its original URI.
+    if (node.__absolute_ref__.split("#", 1)[0] !== base.href) continue;
     const target = lookup[node.__absolute_ref__];
     const path = typeof target === "object" && relocated.get(target);
-    if (path) redirects.set(node, path);
+    if (path) redirects.set(node, node.$ref.split("#", 1)[0] + path);
   }
 
-  // Link to fields already present in a definition to avoid registering IDs twice.
+  // A field projected out of a nested resource must resolve in its original scope.
   const properties = readSchemaProperties(published);
+  const keepRemote = hasNestedResource || redirects.size > 0;
   for (const [key, field] of Object.entries(properties)) {
-    const path = redirects.size ? relocated.get(field) : undefined;
-    const existing = retained.get(field);
+    const path = retained.get(field) ?? (keepRemote ? relocated.get(field) : undefined);
     if (path) properties[key] = { $ref: path };
-    else if (existing && (field.$id || field.id)) properties[key] = { $ref: existing };
   }
-  if (!redirects.size) return published;
+  if (!keepRemote) return published;
   if (typeof published.additionalProperties === "object") {
     published.additionalProperties = { $ref: `${root}/additionalProperties` };
   }

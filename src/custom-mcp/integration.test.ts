@@ -384,6 +384,11 @@ it.each([
   { kind: "nested array", child: { type: "array", items: { $ref: "#" } } },
   { kind: "definition", child: { $ref: "#/$defs/node" } },
   { kind: "branch", child: { $ref: "#/allOf/0" } },
+  {
+    kind: "nested resource",
+    child: { $id: "https://mcp.example.com/sub/child", $ref: "https://mcp.example.com/tree" },
+  },
+  { kind: "relative resource", child: { $id: "sub/child", $ref: "../tree" } },
 ])("keeps local confirmation out of recursive $kind references", async ({ kind, child }) => {
   const app = await createApp();
   tools[0].annotations = { destructiveHint: false };
@@ -422,6 +427,76 @@ it.each([
   expect((await call({ ...remote, confirmOperation: "write" })).status).toBe(200);
   expect(remoteInputs).toEqual([remote]);
   expect((await database.customMcpStore.list())[0].actions[0].inputSchema).toEqual(tools[0].inputSchema);
+});
+
+it.each(["#/$defs/request", "https://mcp.example.com/request", "request"])(
+  "resolves the projected fields of a nested resource addressed by %s",
+  async (ref) => {
+    const app = await createApp();
+    tools[0].annotations = { destructiveHint: false };
+    tools[0].inputSchema = {
+      type: "object",
+      $id: "https://mcp.example.com/tree",
+      $ref: ref,
+      $defs: {
+        request: {
+          ...closedQuery,
+          $id: "https://mcp.example.com/request",
+          $defs: { flag: { type: "boolean" } },
+          properties: { ...closedQuery.properties, confirmOperation: { $ref: "#/$defs/flag" } },
+          required: ["query", "confirmOperation"],
+        },
+      },
+    };
+    const record = await add(app);
+    const remote = { query: "books", confirmOperation: true };
+    const input = { ...remote, _confirmOperation: "write" };
+    const validator = new Validator(record.actions[0].inputSchema, "2020-12");
+    expect(validator.validate(input).valid).toBe(true);
+    expect(validator.validate({ ...input, confirmOperation: "bad" }).valid).toBe(false);
+    const result = await request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+    expect(result.status).toBe(200);
+    expect(remoteInputs).toEqual([remote]);
+  },
+);
+
+it("keeps references local to a nested resource when its parent gains pagination controls", async () => {
+  const app = await createApp();
+  tools[0].inputSchema = {
+    type: "object",
+    $id: "https://mcp.example.com/requests/list",
+    properties: {
+      query: { type: "string" },
+      page: { type: "integer" },
+      filter: {
+        $id: "https://mcp.example.com/filter",
+        type: "object",
+        properties: { child: { $ref: "#" }, request: { $ref: "requests/list" } },
+        additionalProperties: false,
+      },
+    },
+    required: ["query", "page"],
+    additionalProperties: false,
+  };
+  const record = await add(app);
+  const patch = await request(app, `/api/custom-mcp/${record.service}`, "PATCH", {
+    displayName: record.displayName,
+    enabled: true,
+    executionOptions: {
+      paginationRules: { find_items: { mode: "page", requestPageField: "page", responseItemsPath: "items" } },
+    },
+  });
+  const published = (await patch.json()).actions[0].inputSchema;
+  const validator = new Validator(published, "2020-12");
+  const query = { query: "books", page: 3 };
+  const remote = { query: "items", filter: { child: { request: query } } };
+  const input = { ...remote, pagination: { mode: "single" } };
+  expect(validator.validate(input).valid).toBe(true);
+  expect(validator.validate({ ...input, filter: { request: { query: "missing page" } } }).valid).toBe(false);
+  toolResult = () => ({ content: [], structuredContent: { items: [] } });
+  const result = await request(app, `/v1/actions/${record.actions[0].id}`, "POST", { input }, "runtime");
+  expect(result.status).toBe(200);
+  expect(remoteInputs).toEqual([{ ...remote, page: 1 }]);
 });
 
 it.each(["anyOf", "oneOf"])(
