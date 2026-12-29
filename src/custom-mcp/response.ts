@@ -37,7 +37,8 @@ export function containsMcpCredential(value: unknown, tokens: readonly string[])
     const encoded = optionalRawString(inline ? block.data : resource?.blob);
     if (!encoded) continue;
     const bytes = decodeMcpMedia(encoded, String(block.type));
-    if (fragments.some((parts) => parts.scanDecoded(bytes, "media"))) return true;
+    if (containsMediaCredential(bytes, optionalRawString(inline ? block.mimeType : resource?.mimeType), fragments))
+      return true;
   }
 
   // Skip cross-field work when no decoded content matches a credential fragment.
@@ -95,9 +96,9 @@ function containsResourceCredential(uri: string, fragments: readonly McpCredenti
     const comma = url.pathname.indexOf(",");
     if (comma < 0) return false;
     const payload = decodeUriText(url.pathname.slice(comma + 1));
-    if (!/;base64$/i.test(url.pathname.slice(0, comma))) return check(payload);
-    const bytes = decodeMcpMedia(payload, "resource");
-    return fragments.some((parts) => parts.scanDecoded(bytes, "media"));
+    const mimeType = url.pathname.slice(0, comma);
+    if (!/;base64$/i.test(mimeType)) return check(payload);
+    return containsMediaCredential(decodeMcpMedia(payload, "resource"), mimeType, fragments);
   }
   for (const [segment] of url.pathname.matchAll(/[^/]+/g)) {
     if (check(decodeUriText(segment), "path")) return true;
@@ -114,6 +115,36 @@ function decodeUriText(value: string): string {
     // platform's forgiving decoder, preserving literal plus and ampersand.
     return new URLSearchParams("v=" + value.replaceAll("+", "%2B").replaceAll("&", "%26")).get("v") ?? value;
   }
+}
+
+/** Inspect declared text without changing the bytes returned or stored. */
+function containsMediaCredential(
+  bytes: Buffer,
+  mimeType: string | undefined,
+  fragments: readonly McpCredentialFragments[],
+): boolean {
+  if (fragments.some((parts) => parts.scanDecoded(bytes, "media"))) return true;
+
+  // A byte order mark takes precedence over the generic UTF-16 label.
+  const bom = bytes.length >= 2 ? bytes.readUInt16BE(0) : undefined;
+  const charset =
+    bom === 0xfeff
+      ? "utf-16be"
+      : bom === 0xfffe
+        ? "utf-16le"
+        : /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(mimeType ?? "")?.[1];
+  if (!charset) return false;
+
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch {
+    // The original byte check still applies to unsupported charset labels.
+    return false;
+  }
+  if (decoder.encoding === "utf-8") return false;
+  const utf8 = Buffer.from(decoder.decode(bytes));
+  return fragments.some((parts) => parts.scanDecoded(utf8, "mediaText"));
 }
 
 /** Use the same bytes for credential checks and transit file uploads. */

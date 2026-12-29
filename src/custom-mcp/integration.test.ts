@@ -909,6 +909,8 @@ it.each([
   "audio",
   "blob",
   "oversized blob",
+  "declared text attachment",
+  "oversized text attachment with a byte order mark",
   "later block",
   "split media",
   "text and media",
@@ -949,6 +951,23 @@ it.each([
     audio: () => media(audio(binary(token))),
     blob: () => media(resource(binary(token))),
     "oversized blob": () => media(resource(binary(token, 270000))),
+    "declared text attachment": () =>
+      media({
+        type: "resource",
+        resource: {
+          uri: "urn:fixture:report",
+          mimeType: "text/plain;charset=utf-16le",
+          blob: Buffer.from("Report " + token, "utf16le").toString("base64"),
+        },
+      }),
+    "oversized text attachment with a byte order mark": () =>
+      media(
+        resource(
+          Buffer.from("\uFEFF" + "x".repeat(140000) + token, "utf16le")
+            .swap16()
+            .toString("base64"),
+        ),
+      ),
     "later block": () => media(image(binary("public", 270000)), audio(binary(token))),
     "split media": () => media(image(start), resource(last)),
     "text and media": () => media({ type: "text", text: first }, audio(last)),

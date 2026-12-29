@@ -85,6 +85,32 @@ it("compares scalar values exactly and keeps string fragment checks intact", () 
   expect(containsMcpCredential({ items: ["fixture-", 42, false, null, "secret"] }, ["fixture-secret"])).toBe(true);
 });
 
+it.each([
+  ["text/plain; charset=utf-16le", false, false],
+  ['text/csv; header=present; CHARSET="UTF-16BE"', true, false],
+  ["application/octet-stream", false, true],
+  ["text/plain; charset=utf-16", true, true],
+] as const)("checks declared and BOM text in %s without rewriting the attachment", (mimeType, bigEndian, bom) => {
+  const token = "fixture-report-✓";
+  const bytes = Buffer.from((bom ? "\uFEFF" : "") + "report: " + token + "\n", "utf16le");
+  const blob = (bigEndian ? bytes.swap16() : bytes).toString("base64");
+  const resource = { uri: "urn:fixture:report", blob, mimeType };
+  const content = [{ type: "resource", resource }];
+  expect(containsMcpCredential({ content }, [token])).toBe(true);
+  expect(containsMcpCredential({ content }, ["other-fixture"])).toBe(false);
+  expect(resource.blob).toBe(blob);
+});
+
+it("respects the charset of inline data and keeps the byte check for unknown charsets", () => {
+  const token = "fixture-attachment-42";
+  const blob = Buffer.from(token, "utf16le").toString("base64");
+  const link = { type: "resource_link", name: "report", uri: "data:text/plain;charset=utf-16le;base64," + blob };
+  expect(containsMcpCredential({ content: [link] }, [token])).toBe(true);
+  const attachment = { ...image(token), mimeType: "image/png; charset=unknown-fixture" };
+  expect(containsMcpCredential({ content: [attachment] }, [token])).toBe(true);
+  expect(containsMcpCredential({ content: [attachment] }, ["other-fixture"])).toBe(false);
+});
+
 it("keeps matches local to one result and one credential", () => {
   const tokens = ["first-secret", "second-private"];
   const content = [image("secret")];
