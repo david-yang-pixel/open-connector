@@ -1,8 +1,8 @@
-import type { ActionOperationType } from "../../core/types.ts";
+import type { ActionOperationType } from "../core/types.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
-import { optionalInteger, optionalRecord, optionalString } from "../../core/cast.ts";
-import { ProviderRequestError } from "../provider-runtime.ts";
+import { optionalInteger, optionalRecord, optionalString } from "../core/cast.ts";
+import { ProviderRequestError } from "../providers/provider-runtime.ts";
 
 /** Detect application failures even when the MCP transport reports a successful call. */
 export function assertCustomMcpResult(result: CallToolResult, toolName: string, operation: ActionOperationType): void {

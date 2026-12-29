@@ -1,11 +1,11 @@
-import type { ForwardedMcpToolResult } from "../../core/mcp-tool-result.ts";
-import type { TransitFileUpload, TransitFileWriter } from "../../core/types.ts";
+import type { ForwardedMcpToolResult } from "../core/mcp-tool-result.ts";
+import type { TransitFileUpload, TransitFileWriter } from "../core/types.ts";
 import type { CallToolResult, ContentBlock, ResourceLink } from "@modelcontextprotocol/client";
 
 import { Buffer } from "node:buffer";
-import { optionalRecord } from "../../core/cast.ts";
-import { forwardedMcpToolResult } from "../../core/mcp-tool-result.ts";
-import { ProviderRequestError } from "../provider-runtime.ts";
+import { optionalRecord } from "../core/cast.ts";
+import { forwardedMcpToolResult } from "../core/mcp-tool-result.ts";
+import { ProviderRequestError } from "../providers/provider-runtime.ts";
 import { customMcpPaginationKey } from "./pagination.ts";
 
 const resultMetaKey = "io.oomol.open-connector/result";

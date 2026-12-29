@@ -5,8 +5,8 @@ import type {
   OAuth2AuthDefinition,
   ProviderDefinition,
 } from "../core/types.ts";
-import type { CustomMcpPaginationRules } from "../providers/custom_mcp/pagination.ts";
 import type { McpHttpTransport } from "../providers/mcp-client.ts";
+import type { CustomMcpPaginationRules } from "./pagination.ts";
 
 export interface McpHeaderDefinition {
   name: string;

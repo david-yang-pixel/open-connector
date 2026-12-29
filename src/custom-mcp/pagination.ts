@@ -1,8 +1,8 @@
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
 import { Buffer } from "node:buffer";
-import { optionalRecord, optionalString } from "../../core/cast.ts";
-import { providerInputError, ProviderRequestError } from "../provider-runtime.ts";
+import { optionalRecord, optionalString } from "../core/cast.ts";
+import { providerInputError, ProviderRequestError } from "../providers/provider-runtime.ts";
 
 export const customMcpPaginationKey = "io.oomol.open-connector/pagination";
 const cursorPrefix = "ocmcp1.";

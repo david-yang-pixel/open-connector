@@ -6,11 +6,6 @@ import { Validator } from "@cfworker/json-schema";
 import { recordOrEmpty } from "../core/cast.ts";
 import { isPrivateNetworkAccessAllowed } from "../core/request.ts";
 import { validateActionInput } from "../core/validation.ts";
-import { defaultInlineResultMaxBytes, defaultRequestTimeoutMs } from "../providers/custom_mcp/limits.ts";
-import { callPaginatedCustomMcpTool, readCustomMcpPaginationControl } from "../providers/custom_mcp/pagination.ts";
-import { assertCustomMcpResult } from "../providers/custom_mcp/response.ts";
-import { processCustomMcpResult } from "../providers/custom_mcp/result.ts";
-import { requireMcpConfirmation } from "../providers/custom_mcp/tool-contract.ts";
 import { listMcpTools, normalizeMcpToolResult, requestMcpTool, withMcpToolClient } from "../providers/mcp-tools.ts";
 import {
   createProviderFetch,
@@ -19,6 +14,11 @@ import {
   requiredInputString,
   toProviderExecutionError,
 } from "../providers/provider-runtime.ts";
+import { requireMcpConfirmation } from "./confirmation.ts";
+import { defaultInlineResultMaxBytes, defaultRequestTimeoutMs } from "./limits.ts";
+import { callPaginatedCustomMcpTool, readCustomMcpPaginationControl } from "./pagination.ts";
+import { assertCustomMcpResult } from "./response.ts";
+import { processCustomMcpResult } from "./result.ts";
 import { mcpToolSettings } from "./tool-settings.ts";
 
 /** The snapshot fits in one D1 row as well as the Node SQL stores. */

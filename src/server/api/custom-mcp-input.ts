@@ -6,8 +6,8 @@ import {
   maxRequestTimeoutMs,
   minInlineResultMaxBytes,
   maxInlineResultMaxBytes,
-} from "../../providers/custom_mcp/limits.ts";
-import { parseCustomMcpPaginationRules } from "../../providers/custom_mcp/pagination.ts";
+} from "../../custom-mcp/limits.ts";
+import { parseCustomMcpPaginationRules } from "../../custom-mcp/pagination.ts";
 
 const toolName = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
 const timeout = z.int().min(minRequestTimeoutMs).max(maxRequestTimeoutMs);

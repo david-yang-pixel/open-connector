@@ -1,4 +1,4 @@
-import type { TransitFileStore, TransitFileUpload } from "../../core/types.ts";
+import type { TransitFileStore, TransitFileUpload } from "../core/types.ts";
 
 import { describe, expect, it } from "vitest";
 import { processCustomMcpResult } from "./result.ts";

@@ -1,6 +1,6 @@
 import type { ActionDefinition, ActionOperationType, JsonSchema } from "../core/types.ts";
-import type { CustomMcpPaginationRule } from "../providers/custom_mcp/pagination.ts";
 import type { CustomMcpRecord, McpExecutionOptions } from "./definition.ts";
+import type { CustomMcpPaginationRule } from "./pagination.ts";
 
 import { looseArray, recordOrEmpty } from "../core/cast.ts";
 import { jsonSchema as s } from "../core/json-schema.ts";

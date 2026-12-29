@@ -3,7 +3,7 @@ import type { Schema } from "@cfworker/json-schema";
 import type { Tool } from "@modelcontextprotocol/client";
 
 import { Validator } from "@cfworker/json-schema";
-import { optionalString } from "../../core/cast.ts";
+import { requireMcpConfirmation } from "../../custom-mcp/confirmation.ts";
 import { ProviderRequestError } from "../provider-runtime.ts";
 
 export interface CustomMcpToolDescriptor {
@@ -40,17 +40,6 @@ export function customMcpToolOperationType(tool: Pick<Tool, "annotations">): Act
   if (tool.annotations?.destructiveHint === true) return "destructive";
   if (tool.annotations?.readOnlyHint === true) return "read";
   return "write";
-}
-
-/** A mutating tool requires explicit caller intent in addition to the connection grant. */
-export function requireMcpConfirmation(actionId: string, operationType: ActionOperationType, value: unknown): void {
-  if (operationType !== "read" && optionalString(value) !== operationType) {
-    throw new ProviderRequestError(
-      400,
-      `confirmOperation must be ${operationType} before invoking remote tool ${actionId}.`,
-      { reason: "confirmation_required", actionId, operationType },
-    );
-  }
 }
 
 export function authorizeCustomMcpTool(

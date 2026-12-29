@@ -4,8 +4,8 @@ import type {
   CredentialValidationResult,
   TransitFileWriter,
 } from "../../core/types.ts";
+import type { CustomMcpPaginationRules, CustomMcpPaginationRule } from "../../custom-mcp/pagination.ts";
 import type { CustomMcpAuthorization } from "./authorization.ts";
-import type { CustomMcpPaginationRules, CustomMcpPaginationRule } from "./pagination.ts";
 import type { CustomMcpToolDescriptor } from "./tool-contract.ts";
 import type { Client, Tool } from "@modelcontextprotocol/client";
 
@@ -13,6 +13,22 @@ import { ProtocolError, SdkHttpError, UnauthorizedError } from "@modelcontextpro
 import { createHash } from "node:crypto";
 import { optionalRecord, requiredString } from "../../core/cast.ts";
 import { assertPublicHttpUrl, isPrivateNetworkAccessAllowed } from "../../core/request.ts";
+import {
+  defaultRequestTimeoutMs,
+  minRequestTimeoutMs,
+  maxRequestTimeoutMs,
+  defaultInlineResultMaxBytes,
+  minInlineResultMaxBytes,
+  maxInlineResultMaxBytes,
+} from "../../custom-mcp/limits.ts";
+import {
+  callPaginatedCustomMcpTool,
+  prepareCustomMcpPaginationArguments,
+  readCustomMcpPaginationControl,
+  readCustomMcpPaginationRules,
+} from "../../custom-mcp/pagination.ts";
+import { assertCustomMcpResult } from "../../custom-mcp/response.ts";
+import { processCustomMcpResult } from "../../custom-mcp/result.ts";
 import { withMcpClient } from "../mcp-client.ts";
 import {
   createProviderFetch,
@@ -21,22 +37,6 @@ import {
   ProviderRequestError,
 } from "../provider-runtime.ts";
 import { assertNoCustomMcpTokenEcho, containsCustomMcpToken, readCustomMcpAuthorization } from "./authorization.ts";
-import {
-  defaultRequestTimeoutMs,
-  minRequestTimeoutMs,
-  maxRequestTimeoutMs,
-  defaultInlineResultMaxBytes,
-  minInlineResultMaxBytes,
-  maxInlineResultMaxBytes,
-} from "./limits.ts";
-import {
-  callPaginatedCustomMcpTool,
-  prepareCustomMcpPaginationArguments,
-  readCustomMcpPaginationControl,
-  readCustomMcpPaginationRules,
-} from "./pagination.ts";
-import { assertCustomMcpResult } from "./response.ts";
-import { processCustomMcpResult } from "./result.ts";
 import {
   authorizeCustomMcpTool,
   customMcpToolActionDefinition,
