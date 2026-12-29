@@ -168,7 +168,11 @@ function createCredentialScanner(
 
   function scan(entry: unknown, includeFragment = true): boolean {
     if (typeof entry === "string") return scanField(entry, includeFragment) || acrossValues(entry);
-    if (!entry || typeof entry !== "object") return false;
+    // Match the complete JSON scalar so an unrelated count or ID containing a few matching digits stays valid.
+    if (entry === null || typeof entry === "number" || typeof entry === "boolean") {
+      return tokens.includes(JSON.stringify(entry));
+    }
+    if (typeof entry !== "object") return false;
     if (!Array.isArray(entry)) {
       // Check wire names and base64 literally, but do not count framing or the
       // encoded copy of the same bytes as additional pieces of a credential.

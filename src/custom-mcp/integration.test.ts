@@ -782,9 +782,9 @@ it("rejects echoed header credentials before forwarding results, reporting error
   const app = await createApp();
   const record = await add(app, {
     type: "headers",
-    headers: [{ name: "Authorization", prefix: "Bearer " }, { name: "X-Private" }],
+    headers: [{ name: "Authorization", prefix: "Bearer " }, { name: "X-Private" }, { name: "X-Numeric" }],
   });
-  const values = { Authorization: "fixture-access-042", "X-Private": "fixture-private-053" };
+  const values = { Authorization: "fixture-access-042", "X-Private": "fixture-private-053", "X-Numeric": "123456789" };
   const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
     authType: "custom_credential",
     connectionName: "default",
@@ -794,7 +794,7 @@ it("rejects echoed header credentials before forwarding results, reporting error
   const call = () =>
     request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
   const image = { type: "image", mimeType: "image/png", data: "YQ==" };
-  const structuredContent = { caption: "test", details: { first: "fixture-", second: "public output" } };
+  const structuredContent = { caption: "test", count: 42, details: { first: "fixture-", second: "public output" } };
   const content = [{ type: "text", text: "fixture-" }, image, { type: "text", text: "public output" }];
   toolResult = () => ({ content, structuredContent });
   expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
@@ -802,6 +802,8 @@ it("rejects echoed header credentials before forwarding results, reporting error
   const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
   try {
     for (const result of [
+      { content: [image], structuredContent, _meta: { apiKey: Number(values["X-Numeric"]) } },
+      { content: [], structuredContent: { rows: [Number(values["X-Numeric"])], text: "x".repeat(270000) } },
       { content: [image, { type: "text", text: encoded }], structuredContent },
       { content: [{ type: "resource", resource: { uri: "urn:fixture:result", text: encoded } }], structuredContent },
       { content: [image], structuredContent, _meta: { diagnostic: encoded } },

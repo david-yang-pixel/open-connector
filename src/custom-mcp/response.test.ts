@@ -73,6 +73,18 @@ it("checks wrapped base64 payloads and independently encoded blocks before forwa
   expect(containsMcpCredential({ content: [text("report 42"), image("ok"), text("aGk=")] }, [token])).toBe(false);
 });
 
+it.each([123456789, 0, true, false, null])("checks the JSON representation of the scalar %j", (value) => {
+  const token = JSON.stringify(value);
+  expect(containsMcpCredential({ _meta: { nested: [value] } }, [token])).toBe(true);
+  expect(containsMcpCredential({ structuredContent: { value } }, ["unrelated-fixture"])).toBe(false);
+});
+
+it("compares scalar values exactly and keeps string fragment checks intact", () => {
+  expect(containsMcpCredential({ id: 123456789, count: 0 }, ["3456", "0123456789"])).toBe(false);
+  expect(containsMcpCredential({ missing: undefined }, ["undefined"])).toBe(false);
+  expect(containsMcpCredential({ items: ["fixture-", 42, false, null, "secret"] }, ["fixture-secret"])).toBe(true);
+});
+
 it("keeps matches local to one result and one credential", () => {
   const tokens = ["first-secret", "second-private"];
   const content = [image("secret")];
