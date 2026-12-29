@@ -795,8 +795,9 @@ it("rejects echoed header credentials before forwarding results, reporting error
     request(app, `/v1/actions/${record.service}.find_items`, "POST", { input: { query: "data" } }, "runtime");
   const image = { type: "image", mimeType: "image/png", data: "YQ==" };
   const structuredContent = { caption: "test" };
-  toolResult = () => ({ content: [image], structuredContent });
-  expect((await (await call()).json()).data).toMatchObject({ content: [image], structuredContent });
+  const content = [{ type: "text", text: "fixture-" }, image, { type: "text", text: "public output" }];
+  toolResult = () => ({ content, structuredContent });
+  expect((await (await call()).json()).data).toMatchObject({ content, structuredContent });
   const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
   try {
     for (const result of [
@@ -829,6 +830,51 @@ it("rejects echoed header credentials before forwarding results, reporting error
     create.mockRestore();
   }
 });
+
+it.each(["text", "resource", "oversized", "metadata"])(
+  "rejects fragmented credentials in %s content before forwarding or storage",
+  async (kind) => {
+    const app = await createApp();
+    const record = await add(app, { type: "headers", headers: [{ name: "X-Private" }] });
+    const token = "fixture-fragmented-credential";
+    const saved = await request(app, `/api/connections/${record.service}`, "PUT", {
+      authType: "custom_credential",
+      connectionName: "default",
+      values: { "X-Private": token },
+    });
+    expect(saved.status).toBe(200);
+    const parts = [token.slice(0, 6), token.slice(6, 18), token.slice(18)];
+    const image = { type: "image", mimeType: "image/png", data: "YQ==" };
+    const first = { type: "text", text: `${kind === "oversized" ? "x".repeat(270000) : "prefix "}${parts[0]}` };
+    const middle =
+      kind === "resource"
+        ? { type: "resource", resource: { uri: "urn:fixture:result", text: parts[1] } }
+        : { type: "text", text: parts[1] };
+    const last = { type: "text", text: `${parts[2]} suffix` };
+    toolResult = () => ({
+      content:
+        kind === "metadata" ? [image] : kind === "oversized" ? [first, middle, last] : [first, image, middle, last],
+      structuredContent: { caption: "safe" },
+      _meta: kind === "metadata" ? { trace: parts } : undefined,
+    });
+    const create = vi.spyOn(TransitFileService.prototype, "create").mockRejectedValue(new Error("Unexpected upload"));
+    try {
+      const response = await request(
+        app,
+        `/v1/actions/${record.service}.find_items`,
+        "POST",
+        { input: { query: "data" } },
+        "runtime",
+      );
+      const failure = await response.json();
+      expect(create).not.toHaveBeenCalled();
+      expect(failure).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
+      for (const part of parts) expect(JSON.stringify(failure)).not.toContain(part);
+    } finally {
+      create.mockRestore();
+    }
+  },
+);
 
 it("checks each native MCP page and retains the prior catalog when a tool description contains a credential", async () => {
   const app = await createApp();
@@ -867,6 +913,19 @@ it("checks each native MCP page and retains the prior catalog when a tool descri
   expect(toolCalls).toHaveLength(2);
   expect(result).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
   expect(JSON.stringify(result)).not.toContain(token);
+  toolResult = ({ page }) => ({
+    content: [],
+    structuredContent: { items: [page === 1 ? token.slice(0, 8) : token.slice(8)], more: page === 1 },
+  });
+  const combined = await request(
+    app,
+    `/v1/actions/${record.service}.find_items`,
+    "POST",
+    { input: { query: "data", pagination: { mode: "all" } } },
+    "runtime",
+  );
+  expect(toolCalls).toHaveLength(4);
+  expect(await combined.json()).toMatchObject({ success: false, errorCode: "provider_error", data: { status: 502 } });
   tools[0].description = token;
   const sync = await (await request(app, `${path}/sync`, "POST", {})).json();
   expect(sync.syncError).toBeTruthy();
@@ -1105,7 +1164,7 @@ it("discovers OAuth, registers once, binds consent and refresh to the resource, 
   toolResult = () => ({
     content: [{ type: "image", mimeType: "image/png", data: "YQ==" }],
     structuredContent: { caption: "safe" },
-    _meta: { trace: ["oauth-token"] },
+    _meta: { trace: ["oauth-", "token"] },
   });
   const echo = await request(
     app,

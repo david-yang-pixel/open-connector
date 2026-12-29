@@ -1,18 +1,38 @@
 import type { ActionOperationType } from "../core/types.ts";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
-import { optionalInteger, optionalRecord, optionalString } from "../core/cast.ts";
+import { optionalInteger, optionalRawString, optionalRecord, optionalString } from "../core/cast.ts";
 import { ProviderRequestError, providerResponseError } from "../providers/provider-runtime.ts";
 
 /** Check parsed strings and object keys before any remote content is forwarded, logged or stored. */
 export function containsMcpCredential(value: unknown, tokens: readonly string[]): boolean {
   if (!tokens.length) return false;
-  if (typeof value === "string") return tokens.some((token) => token && value.includes(token));
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some((entry) => containsMcpCredential(entry, tokens));
-  return Object.entries(value).some(
-    ([key, entry]) => containsMcpCredential(key, tokens) || containsMcpCredential(entry, tokens),
-  );
+  const overlap = Math.max(...tokens.map((token) => token.length)) - 1;
+  const matches = (text: string): boolean => tokens.some((token) => token.length > 0 && text.includes(token));
+
+  function scan(entry: unknown): boolean {
+    if (typeof entry === "string") return matches(entry);
+    if (!entry || typeof entry !== "object") return false;
+    if (!Array.isArray(entry)) return Object.entries(entry).some(([key, child]) => matches(key) || scan(child));
+
+    // Text and embedded resource blocks form one logical stream even with media
+    // between them. Keep only the suffix that can complete a token in a later block.
+    let tail = "";
+    for (const item of entry) {
+      if (scan(item)) return true;
+      if (overlap <= 0) continue;
+      const block = optionalRecord(item);
+      const fragment =
+        optionalRawString(item) ??
+        optionalRawString(block?.text) ??
+        optionalRawString(optionalRecord(block?.resource)?.text);
+      if (!fragment) continue;
+      if (tail && matches(tail + fragment.slice(0, overlap))) return true;
+      tail = fragment.length >= overlap ? fragment.slice(-overlap) : (tail + fragment).slice(-overlap);
+    }
+    return false;
+  }
+  return scan(value);
 }
 
 export function assertNoMcpCredentialEcho(value: unknown, tokens: readonly string[]): void {

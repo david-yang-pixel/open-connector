@@ -170,6 +170,8 @@ export function createMcpActionExecutor(record: CustomMcpRecord, action: ActionD
         };
         return pagination ? callPaginatedCustomMcpTool({ ...pagination, call }) : call(args);
       });
+      // Pagination can bring fragments from separately checked pages together.
+      if (pagination) assertNoMcpCredentialEcho(result, tokens);
       // Ordinary JSON keeps the native action envelope. Only media and large results need MCP content forwarding.
       const forward =
         result.content?.some((block) => block.type !== "text") ||
