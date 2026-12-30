@@ -58,6 +58,7 @@ import {
   filterProviders,
   filterProvidersByCategory,
   isActionAvailable,
+  isNoAuthMcpProvider,
   providerCategoryCounts,
   resolveProviderConnectionStatus,
   sortProviders,
@@ -236,7 +237,7 @@ export interface ManualOAuthAuthorizationInput {
 
 type ProviderStatusFilter = "all" | "connected" | "one_key" | "no_setup" | "not_connected" | "oauth_needs_config";
 type ProviderBrowserView = "manage" | "discover";
-type ManagedSourceFilter = "all" | "built_in" | "own_key";
+type ManagedSourceFilter = "all" | "built_in" | "own_key" | "no_auth_mcp";
 type ProviderDiscoveryScenario = Exclude<ProviderScenario, "other">;
 
 const providerPageSize = 48;
@@ -381,19 +382,20 @@ function ProviderBrowser(props: ProviderBrowserProps): ReactNode {
     () => sortProviders(props.data.providers, credentialConnectionsByService),
     [credentialConnectionsByService, props.data.providers],
   );
-  const managedProviders = useMemo(
-    () => sortedProviders.filter((provider) => statusByService.get(provider.service)?.connected),
-    [sortedProviders, statusByService],
-  );
-  const sourceManagedProviders = managedProviders.filter((provider) => {
-    const connections = statusByService.get(provider.service)?.connections ?? [];
-    return (
-      managedSource === "all" ||
-      (managedSource === "built_in" && connections.some((connection) => connection.authType === "marketplace")) ||
-      (managedSource === "own_key" && connections.some((connection) => connection.authType !== "marketplace"))
+  const managed = useMemo(() => {
+    const all = sortedProviders.filter(
+      (provider) => statusByService.get(provider.service)?.connected || isNoAuthMcpProvider(provider),
     );
-  });
-  const browserProviders = view === "manage" ? sourceManagedProviders : sortedProviders;
+    return {
+      all,
+      built_in: all.filter((provider) => statusByService.get(provider.service)?.marketplaceConnection),
+      own_key: all.filter((provider) =>
+        statusByService.get(provider.service)?.connections.some((connection) => connection.authType !== "marketplace"),
+      ),
+      no_auth_mcp: all.filter(isNoAuthMcpProvider),
+    };
+  }, [sortedProviders, statusByService]);
+  const browserProviders = view === "manage" ? managed[managedSource] : sortedProviders;
   const searchedProviders = filterProviders(browserProviders, deferredQuery);
   const scenarioFilteredProviders = filterProvidersByScenario(searchedProviders, scenarioFilter);
   const categoryFilteredProviders = filterProvidersByCategory(scenarioFilteredProviders, categoryFilter);
@@ -446,14 +448,12 @@ function ProviderBrowser(props: ProviderBrowserProps): ReactNode {
     setStatusFilter("all");
     setScenarioFilter("all");
     setCategoryFilter("all");
+    setManagedSource("all");
   }
 
   function selectView(nextView: ProviderBrowserView): void {
     setView(nextView);
-    setQuery("");
-    setStatusFilter("all");
-    setScenarioFilter("all");
-    setCategoryFilter("all");
+    resetFilters();
   }
 
   function openHostedSettings(): void {
@@ -493,7 +493,7 @@ function ProviderBrowser(props: ProviderBrowserProps): ReactNode {
             {t("providers.views.discover")} <span className="provider-view-count">{sortedProviders.length}</span>
           </TabsTrigger>
           <TabsTrigger value="manage" className="flex-none px-4">
-            {t("providers.views.manage")} <span className="provider-view-count">{managedProviders.length}</span>
+            {t("providers.views.manage")} <span className="provider-view-count">{managed.all.length}</span>
           </TabsTrigger>
         </TabsList>
         <AddCustomMcp onRefresh={props.onRefresh} />
@@ -588,7 +588,7 @@ function ProviderBrowser(props: ProviderBrowserProps): ReactNode {
       <TabsContent value="manage" className="provider-browser-tab-content flex flex-col gap-4">
         {view === "manage" ? (
           <>
-            {managedProviders.length > 0 ? (
+            {managed.all.length > 0 ? (
               <ToggleGroup
                 className="provider-managed-sources"
                 type="single"
@@ -599,25 +599,20 @@ function ProviderBrowser(props: ProviderBrowserProps): ReactNode {
                 aria-label={t("providers.managedSources.label")}
               >
                 <ToggleGroupItem value="all">
-                  {t("providers.managedSources.all")} {managedProviders.length}
+                  {t("providers.managedSources.all")} {managed.all.length}
                 </ToggleGroupItem>
                 <ToggleGroupItem value="built_in">
                   {t(officialMarketplace ? "providers.managedSources.builtIn" : "providers.marketplaceBadge")}{" "}
-                  {
-                    managedProviders.filter((provider) => statusByService.get(provider.service)?.marketplaceConnection)
-                      .length
-                  }
+                  {managed.built_in.length}
                 </ToggleGroupItem>
                 <ToggleGroupItem value="own_key">
-                  {t("providers.managedSources.ownKey")}{" "}
-                  {
-                    managedProviders.filter((provider) =>
-                      statusByService
-                        .get(provider.service)
-                        ?.connections.some((connection) => connection.authType !== "marketplace"),
-                    ).length
-                  }
+                  {t("providers.managedSources.ownKey")} {managed.own_key.length}
                 </ToggleGroupItem>
+                {managed.no_auth_mcp.length > 0 || managedSource === "no_auth_mcp" ? (
+                  <ToggleGroupItem value="no_auth_mcp">
+                    {t("customMcp.noAuthService")} {managed.no_auth_mcp.length}
+                  </ToggleGroupItem>
+                ) : null}
               </ToggleGroup>
             ) : null}
             <ProviderCatalog
@@ -1012,6 +1007,7 @@ function ProviderCard(props: ProviderCardProps): ReactNode {
             <span className="provider-card-title">{props.provider.displayName || props.provider.service}</span>
             <ProviderStatusBadges
               status={props.status}
+              provider={props.provider}
               locallyAvailable={locallyAvailable}
               officialMarketplace={props.officialMarketplace}
               compact
@@ -1027,6 +1023,7 @@ function ProviderCard(props: ProviderCardProps): ReactNode {
 }
 
 function ProviderStatusBadges(props: {
+  provider: ProviderDefinition;
   status: ProviderConnectionStatus;
   locallyAvailable: boolean;
   officialMarketplace?: boolean;
@@ -1047,7 +1044,10 @@ function ProviderStatusBadges(props: {
     );
   }
 
-  if (props.status.connected) {
+  if (isNoAuthMcpProvider(props.provider)) {
+    badges.push(<Badge key="no-auth-mcp">{t("customMcp.noAuthService")}</Badge>);
+    badges.push(<Badge key="tool-count">{t("providers.toolCount", { count: props.provider.actions.length })}</Badge>);
+  } else if (props.status.connected) {
     badges.push(
       <Badge key="connected" tone="success">
         {props.compact ? <CheckCircle2 size={12} /> : null}
@@ -1249,6 +1249,7 @@ function ProviderDetail(props: ProviderDetailProps): ReactNode {
               <h2>{props.provider.displayName}</h2>
               <ProviderStatusBadges
                 status={props.connectionStatus}
+                provider={props.provider}
                 locallyAvailable={locallyAvailable}
                 officialMarketplace={isDefaultMarketplace(
                   props.marketplace?.discoveryUrl ?? defaultMarketplaceDiscoveryUrl,

@@ -2,15 +2,14 @@ import type { ActionDefinition, PolicyRules, ProviderDefinition } from "./model"
 import type { ReactNode } from "react";
 
 import { useTranslate } from "@embra/i18n/react";
-import { ChevronDown } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
+import { isNoAuthMcpProvider } from "./model";
 import { evaluatePolicy } from "./policy";
 import { Badge } from "./shared-ui";
 
 export function noAuthMcpServices(providers: ProviderDefinition[]): ProviderDefinition[] {
-  return providers.filter(
-    (provider) => provider.customMcp && provider.authTypes.includes("no_auth") && provider.actions.length > 0,
-  );
+  return providers.filter((provider) => isNoAuthMcpProvider(provider) && provider.actions.length > 0);
 }
 
 interface ToolChoice {
@@ -59,41 +58,31 @@ export function selectMcpTools(
   return [...next];
 }
 
-interface NoAuthMcpEditorProps {
-  services: ProviderDefinition[];
+export interface NoAuthMcpSelection {
   rules: PolicyRules;
   unrestricted: boolean;
   onChange(allowedActions: string[]): void;
 }
 
-export function NoAuthMcpEditor(props: NoAuthMcpEditorProps): ReactNode {
+function ToolRiskBadge({ operation }: { operation: ActionDefinition["operationType"] }): ReactNode {
   const t = useTranslate();
-  if (props.services.length === 0) return null;
-  return (
-    <section className="token-permission-primary">
-      <div className="token-permission-heading">
-        <div>
-          <h3>{t("access.policy.tools.noAuthMcp")}</h3>
-          <p>{t("access.policy.tools.noAuthMcpHint")}</p>
-        </div>
-      </div>
-      {props.services.map((provider) => (
-        <McpServiceRow key={provider.service} {...props} provider={provider} />
-      ))}
-    </section>
-  );
+  if (operation === "read") return <Badge>{t("access.policy.tools.filterRead")}</Badge>;
+  if (operation === "write") return <Badge tone="warning">{t("access.policy.tools.filterWrite")}</Badge>;
+  return <Badge tone="error">{t("access.policy.tools.filterDestructive")}</Badge>;
 }
 
-function McpServiceRow({
-  provider,
-  rules,
-  unrestricted,
-  onChange,
-}: NoAuthMcpEditorProps & { provider: ProviderDefinition }): ReactNode {
+interface McpServiceRowProps {
+  provider: ProviderDefinition;
+  selection: NoAuthMcpSelection;
+}
+
+export function McpServiceRow({ provider, selection }: McpServiceRowProps): ReactNode {
+  const { rules, unrestricted, onChange } = selection;
   const t = useTranslate();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const choices = mcpToolChoices(provider, rules, unrestricted);
+  const risks = new Set(choices.map(({ action }) => action.operationType));
   const selected = choices.filter((choice) => choice.checked).length;
   const editable = choices.filter((choice) => !choice.locked);
   const allSelected = editable.length > 0 && editable.every((choice) => choice.checked);
@@ -101,11 +90,12 @@ function McpServiceRow({
     onChange(selectMcpTools(rules.allowedActions, provider, choices, ids, checked));
   }
   return (
-    <div className="min-w-0 rounded border bg-card/40">
-      <div className="flex items-center gap-2 bg-muted/40 px-3">
+    <div className="mb-2.5 min-w-0 overflow-hidden rounded border bg-card/40">
+      <div className="flex items-center gap-2 bg-muted/40 px-2.5 hover:bg-muted/70">
         <input
           type="checkbox"
-          className="size-5 shrink-0 cursor-pointer accent-primary disabled:cursor-default"
+          className="size-4 shrink-0 cursor-pointer accent-primary disabled:cursor-default"
+          aria-describedby={`${id}-hint`}
           aria-label={provider.displayName}
           checked={selected === choices.length}
           ref={(element) => {
@@ -126,18 +116,32 @@ function McpServiceRow({
           aria-controls={id}
           onClick={() => setExpanded(!expanded)}
         >
-          <strong className="min-w-0 flex-1 wrap-anywhere">{provider.displayName}</strong>
-          <Badge>{t("access.policy.tools.selectionCount", { selected, total: choices.length })}</Badge>
-          <ChevronDown size={16} className={expanded ? "rotate-180" : undefined} />
+          <ChevronRight size={16} className={expanded ? "rotate-90" : undefined} />
+          <span className="grid min-w-0 text-left">
+            <strong className="wrap-anywhere">{provider.displayName}</strong>
+            <code className="wrap-anywhere text-xs text-muted-foreground">{provider.service}</code>
+          </span>
+          <Badge>{t("customMcp.noAuthService")}</Badge>
+          <ToolRiskBadge
+            operation={
+              risks.has("destructive") || risks.has(undefined) ? "destructive" : risks.has("write") ? "write" : "read"
+            }
+          />
+          <span className="ml-auto">
+            <Badge>{t("access.policy.tools.selectionCount", { selected, total: choices.length })}</Badge>
+          </span>
         </button>
       </div>
+      <p id={`${id}-hint`} className="px-3 py-2 text-xs text-muted-foreground">
+        {t("access.policy.tools.noAuthMcpHint")}
+      </p>
       {editable.length < choices.length ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">{t("access.policy.tools.noAuthMcpLocked")}</p>
       ) : null}
       {rules.allowedActions.includes(`${provider.service}.*`) ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">{t("access.policy.tools.noAuthMcpWildcard")}</p>
       ) : null}
-      <div id={id} hidden={!expanded} className="max-h-72 divide-y overflow-y-auto">
+      <div id={id} hidden={!expanded} className="divide-y border-t bg-background/50">
         {expanded
           ? choices.map(({ action, checked, locked }) => (
               <label className="connection-tool-row" key={action.id}>
@@ -151,15 +155,7 @@ function McpServiceRow({
                   <code>{action.name}</code>
                   {action.description ? <small>{action.description}</small> : null}
                 </span>
-                <Badge tone={action.operationType === "destructive" ? "error" : undefined}>
-                  {t(
-                    action.operationType === "read"
-                      ? "access.policy.tools.filterRead"
-                      : action.operationType === "write"
-                        ? "access.policy.tools.filterWrite"
-                        : "access.policy.tools.filterDestructive",
-                  )}
-                </Badge>
+                <ToolRiskBadge operation={action.operationType} />
               </label>
             ))
           : null}
