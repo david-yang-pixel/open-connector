@@ -447,6 +447,11 @@ export function connectionDiscoveredToolCount(connection: ConnectionRecord): num
   return typeof count === "number" ? count : undefined;
 }
 
+/** Registered MCP services remain manageable even when disabled or awaiting a successful sync. */
+export function isNoAuthMcpProvider(provider: ProviderDefinition): boolean {
+  return provider.customMcp === true && provider.authTypes.includes("no_auth") && isNoAuthOnlyProvider(provider);
+}
+
 export function isNoAuthOnlyProvider(provider: ProviderDefinition): boolean {
   const authTypes = provider.auth.length > 0 ? provider.auth.map((auth) => auth.type) : provider.authTypes;
   return authTypes.length === 0 || authTypes.every((authType) => authType === "no_auth");
@@ -487,20 +492,30 @@ export function usesDynamicOAuthClient(auth: AuthDefinition): boolean {
   return auth.type === "oauth2" && auth.clientRegistration === "dynamic";
 }
 
+/** A service ID can be typed with the separators used by an older connection name. */
+export function matchesProviderName(service: string, displayName: string, search: string): boolean {
+  const id = service.toLowerCase();
+  return (
+    displayName.toLowerCase().includes(search) ||
+    id.includes(search) ||
+    id.replace(/[-_]/g, " ").includes(search.replace(/[-_]/g, " "))
+  );
+}
+
 export function filterProviders(providers: ProviderDefinition[], query: string): ProviderDefinition[] {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return providers;
-  return providers.filter((provider) =>
-    [
-      provider.displayName,
-      provider.service,
-      provider.categories.join(" "),
-      Object.values(provider.categoryDisplayNames ?? {}).join(" "),
-      provider.authTypes.join(" "),
-    ]
-      .join(" ")
-      .toLowerCase()
-      .includes(normalized),
+  return providers.filter(
+    (provider) =>
+      matchesProviderName(provider.service, provider.displayName, normalized) ||
+      [
+        provider.categories.join(" "),
+        Object.values(provider.categoryDisplayNames ?? {}).join(" "),
+        provider.authTypes.join(" "),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized),
   );
 }
 

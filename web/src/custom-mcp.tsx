@@ -467,14 +467,16 @@ export function CustomMcpSettings({ service, connections, onRefresh }: CustomMcp
               </SelectContent>
             </Select>
           ) : null}
-          <p className="text-sm">
-            {record.syncedAt
-              ? t("customMcp.synced", {
-                  count: record.actions.length,
-                  time: new Date(record.syncedAt).toLocaleString(),
-                })
-              : t("customMcp.notSynced")}
-          </p>
+          {record.syncedAt || record.auth.type !== "none" ? (
+            <p className="text-sm">
+              {record.syncedAt
+                ? t("customMcp.synced", {
+                    count: record.actions.length,
+                    time: new Date(record.syncedAt).toLocaleString(),
+                  })
+                : t("customMcp.notSynced")}
+            </p>
+          ) : null}
           {record.syncError ? (
             <p role="alert" className="text-sm text-destructive">
               {t("customMcp.syncFailed")}

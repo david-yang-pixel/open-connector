@@ -440,8 +440,9 @@ requests select the provider's default connection and are denied unless its ID i
 `connection_not_allowed` before lookup. Runtime discovery is filtered; `GET /api/connections` and
 Action `agent.md` guides are not.
 
-For registered MCP services that need no credentials, use the **MCP services without authentication**
-section of the token editor. Selecting a service grants its current tools by exact Action ID. Tools
+Search for a registered MCP service by name or service ID in the token editor’s connection list.
+Services marked **No-auth MCP** appear alongside credential connections. The bulk controls apply
+only to credential connections. Selecting a no-auth service grants its current tools by exact Action ID. Tools
 added by a later sync need a separate selection. Existing service wildcards also cover future tools.
 The editor stores these choices in `allowedActions` and never adds a virtual connection ID. Block
 rules still take precedence. To grant only these tools, clear the credential connections and select

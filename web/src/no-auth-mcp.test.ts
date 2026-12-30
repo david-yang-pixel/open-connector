@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
   editTokenPermissions,
+  connectionGrantGroups,
   TokenPermissionEditor,
   tokenPermissionState,
   createRecommendedConnectionGrantDraft,
@@ -70,6 +71,25 @@ function select(allowedActions: string[], targets: string[], checked: boolean, b
 }
 
 describe("No-auth MCP grants", () => {
+  it("searches credential groups and no-auth services by name and service ID in the same list", () => {
+    const watch = { ...mcp, displayName: "Helm Watchdog", service: "helm_watchdog" };
+    const connections = [
+      ...options,
+      { ...options[0], id: "personal", name: "personal" },
+      { id: "legacy", service: "custom_mcp", provider: "Custom Remote MCP", name: "helm-watchdog" },
+    ];
+    const find = (query: string) => connectionGrantGroups(connections, [watch], query);
+    expect(find("").map((group) => group.service)).toEqual(["custom_mcp", "github", "helm_watchdog"]);
+    expect(find(" HELM ")).toEqual([expect.objectContaining({ service: "custom_mcp" }), watch]);
+    expect(find("Helm Watchdog")).toEqual([watch]);
+    expect(find("helm_watchdog")).toEqual([watch]);
+    expect(find("helm-watchdog")).toContain(watch);
+    expect(find("custom-mcp")).toEqual([expect.objectContaining({ service: "custom_mcp" })]);
+    expect(find("PERSONAL")).toEqual([expect.objectContaining({ service: "github", options: [connections[1]] })]);
+    expect(find("github")).toEqual([expect.objectContaining({ options: connections.slice(0, 2) })]);
+    expect(find("unknown")).toEqual([]);
+  });
+
   it("shows registered, synced no-auth services without offering other virtual providers", () => {
     const services = [mcp, { ...mcp, customMcp: false }, { ...mcp, authTypes: ["oauth2"] }, { ...mcp, actions: [] }];
     expect(noAuthMcpServices(services)).toEqual([mcp]);
@@ -78,8 +98,26 @@ describe("No-auth MCP grants", () => {
       createElement(TokenPermissionEditor, { ...input, onDraftChange: vi.fn(), onConnectionsChange: vi.fn() }),
     );
     expect(markup).toContain('aria-label="Watch MCP"');
+    const list = markup.slice(markup.indexOf("connection-grant-groups"), markup.indexOf("token-permission-advanced"));
+    expect(list).toContain("GitHub");
+    expect(list).toContain("Watch MCP");
+    expect(list).toContain("customMcp.noAuthService");
+    expect(markup.match(/type="search"/g)).toHaveLength(1);
+    expect(markup).not.toContain("<h3>access.policy.tools.noAuthMcp</h3>");
     expect(markup).toContain("access.policy.tools.noAuthMcpWildcard");
     expect(markup).toContain("<code>watch.*</code>");
+  });
+
+  it("keeps a searchable tool list for legacy keys without fabricating credential grants", () => {
+    const input = open({ ...key, allowedConnections: [], connectionPermissions: [], allowedActions: ["watch.list"] });
+    const markup = renderToStaticMarkup(
+      createElement(TokenPermissionEditor, { ...input, onDraftChange: vi.fn(), onConnectionsChange: vi.fn() }),
+    );
+    expect(markup).toContain("access.policy.tools.legacyUnrestricted");
+    expect(markup).toContain('type="search"');
+    expect(markup).toContain("Watch MCP");
+    expect(markup).not.toContain('value="work"');
+    expect(tokenPermissionState(input).body.allowedConnections).toEqual([]);
   });
 
   it("adds current tools to generated rules, reopens and revokes without altering credential grants", () => {

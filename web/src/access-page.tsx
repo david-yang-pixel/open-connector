@@ -10,7 +10,9 @@ import type {
   RuntimeTokenSecret,
   RuntimeTokenSummary,
 } from "./model";
+import type { NoAuthMcpSelection } from "./no-auth-mcp";
 import type { PolicyEditorDraft, PolicyEvaluation, PolicyResource } from "./policy";
+import type { ProviderConnectionGroup } from "./provider-group-section";
 import type { ReactNode, SubmitEvent } from "react";
 
 import { useTranslate } from "@embra/i18n/react";
@@ -39,8 +41,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { noConnectionsRule } from "../../src/core/action-policy";
 import { apiGet, apiDelete, apiPost, apiPut } from "./api";
 import { ConnectionToolPolicyDialog } from "./connection-tool-policy-dialog";
-import { connectionDiscoveredToolCount, formatDate } from "./model";
-import { NoAuthMcpEditor, noAuthMcpServices } from "./no-auth-mcp";
+import { connectionDiscoveredToolCount, formatDate, matchesProviderName } from "./model";
+import { McpServiceRow, mcpToolChoices, noAuthMcpServices } from "./no-auth-mcp";
 import {
   countAllowedActions,
   countAllowedProxies,
@@ -1123,6 +1125,12 @@ export function TokenPermissionEditor(props: TokenPermissionEditorProps): ReactN
   const mcpRules = automatic
     ? { ...props.draft.rules, allowedActions: props.draft.generatedMcpActions ?? [] }
     : props.draft.rules;
+  const unrestricted = !automatic && props.draft.actionAllowMode === "unrestricted";
+  const selectedMcpTools = services.reduce(
+    (count, provider) =>
+      count + mcpToolChoices(provider, mcpRules, unrestricted).filter((choice) => choice.checked).length,
+    0,
+  );
   return (
     <div className="token-permission-editor">
       <section className="token-permission-primary">
@@ -1131,28 +1139,34 @@ export function TokenPermissionEditor(props: TokenPermissionEditorProps): ReactN
             <h3>{t("access.policy.tools.connectionPermissions")}</h3>
             <p>{t("access.policy.tools.connectionPermissionsHint")}</p>
           </div>
-          <Badge>{t("access.policy.editor.connectionCount", { count: props.connections.ids.length })}</Badge>
+          <div className="flex flex-wrap gap-1.5">
+            {props.connections.mode === "restricted" ? (
+              <Badge>{t("access.policy.editor.connectionCount", { count: props.connections.ids.length })}</Badge>
+            ) : null}
+            {services.length ? (
+              <Badge>{t("access.policy.tools.selectedNoAuth", { count: selectedMcpTools })}</Badge>
+            ) : null}
+          </div>
         </div>
         <ConnectionGrantEditor
           draft={props.connections}
           options={props.connectionOptions}
           mcpOnly={mcpOnly}
+          noAuthMcp={{
+            services,
+            rules: mcpRules,
+            unrestricted,
+            onChange: (allowedActions) =>
+              props.onDraftChange(
+                automatic
+                  ? { ...props.draft, generatedMcpActions: allowedActions }
+                  : { ...props.draft, rules: { ...props.draft.rules, allowedActions } },
+              ),
+          }}
           onChange={props.onConnectionsChange}
         />
       </section>
 
-      <NoAuthMcpEditor
-        services={services}
-        rules={mcpRules}
-        unrestricted={!automatic && props.draft.actionAllowMode === "unrestricted"}
-        onChange={(allowedActions) =>
-          props.onDraftChange(
-            automatic
-              ? { ...props.draft, generatedMcpActions: allowedActions }
-              : { ...props.draft, rules: { ...props.draft.rules, allowedActions } },
-          )
-        }
-      />
       {generatedIssue ? (
         <p role="alert" className="policy-rule-error">
           {t(
@@ -1467,8 +1481,43 @@ export function connectionGrantIssue(
       : undefined;
 }
 
+type GrantGroup = ProviderConnectionGroup | ProviderDefinition;
+
+/** Keep credential accounts grouped and no-auth MCP tools scoped by Action ID in the same list. */
+export function connectionGrantGroups(
+  options: ConnectionGrantOption[],
+  services: ProviderDefinition[],
+  query: string,
+): GrantGroup[] {
+  const search = query.trim().toLowerCase();
+  const matches = (value?: string): boolean => Boolean(value?.toLowerCase().includes(search));
+  const credentials = new Map<string, ProviderConnectionGroup>();
+  for (const option of options) {
+    if (
+      search &&
+      !matchesProviderName(option.service, option.provider, search) &&
+      !matches(option.name) &&
+      !matches(option.displayName)
+    )
+      continue;
+    let group = credentials.get(option.service);
+    if (!group) {
+      group = { service: option.service, provider: option.provider, options: [], toolCount: 0 };
+      credentials.set(option.service, group);
+    }
+    group.options.push(option);
+    group.toolCount += option.toolCount ?? 0;
+  }
+  const mcp = services.filter((provider) => matchesProviderName(provider.service, provider.displayName, search));
+  const label = (group: GrantGroup): string => ("options" in group ? group.provider : group.displayName);
+  return [...credentials.values(), ...mcp].sort(
+    (a, b) => label(a).localeCompare(label(b)) || a.service.localeCompare(b.service),
+  );
+}
+
 interface ConnectionGrantEditorProps {
   draft: ConnectionGrantDraft;
+  noAuthMcp?: NoAuthMcpSelection & { services: ProviderDefinition[] };
   mcpOnly?: boolean;
   options: ConnectionGrantOption[];
   onChange(draft: ConnectionGrantDraft): void;
@@ -1549,42 +1598,14 @@ export function ConnectionGrantEditor(props: ConnectionGrantEditorProps): ReactN
     });
   }
 
-  const filteredOptions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((option) => {
-      return (
-        option.name.toLowerCase().includes(q) ||
-        option.provider.toLowerCase().includes(q) ||
-        (option.displayName && option.displayName.toLowerCase().includes(q))
-      );
-    });
-  }, [options, searchQuery]);
-
-  const groups = useMemo(() => {
-    const map = new Map<
-      string,
-      { service: string; provider: string; options: ConnectionGrantOption[]; toolCount: number }
-    >();
-    for (const option of filteredOptions) {
-      const key = option.service;
-      let group = map.get(key);
-      if (!group) {
-        group = { service: option.service, provider: option.provider, options: [], toolCount: 0 };
-        map.set(key, group);
-      }
-      group.options.push(option);
-      if (typeof option.toolCount === "number") {
-        group.toolCount += option.toolCount;
-      }
-    }
-    return Array.from(map.values());
-  }, [filteredOptions]);
+  const restricted = props.draft.mode === "restricted";
+  const services = props.noAuthMcp?.services ?? [];
+  const groups = connectionGrantGroups(restricted ? options : [], services, searchQuery);
 
   return (
     <div className="policy-resource-editor">
       <p className="mb-3 text-sm text-muted-foreground">{t("access.policy.editor.accessHint")}</p>
-      {props.draft.mode === "unrestricted" ? (
+      {!restricted ? (
         <div className="token-legacy-permission" role="alert">
           <div>
             <strong>{t("access.policy.tools.legacyUnrestricted")}</strong>
@@ -1599,108 +1620,103 @@ export function ConnectionGrantEditor(props: ConnectionGrantEditorProps): ReactN
             {t("access.policy.tools.convertLegacy")}
           </Button>
         </div>
-      ) : (
+      ) : null}
+      {restricted || services.length > 0 ? (
         <section className="policy-rule-section">
-          <div className="policy-rule-heading">
-            <div>
-              <h4>{t("access.policy.editor.connectionsList")}</h4>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className="text-xs text-primary hover:underline"
-                onClick={() =>
-                  props.onChange({
-                    mode: "restricted",
-                    ids: options.map((option) => option.id),
-                    accessById: Object.fromEntries(options.map((option) => [option.id, "read"])),
-                    toolPolicyById: {},
-                    allowProxyById: {},
-                  })
-                }
-              >
-                {t("access.policy.editor.selectAll")}
-              </button>
-              <span className="text-muted-foreground">·</span>
-              <button
-                type="button"
-                className="text-xs text-muted-foreground hover:underline"
-                onClick={() =>
-                  props.onChange({
-                    mode: "restricted",
-                    ids: [],
-                    accessById: {},
-                    toolPolicyById: {},
-                    allowProxyById: {},
-                  })
-                }
-              >
-                {t("access.policy.editor.deselectAll")}
-              </button>
-              <span className="text-muted-foreground">·</span>
-              <span>{t("access.policy.editor.connectionCount", { count: props.draft.ids.length })}</span>
-            </div>
+          <div className="policy-rule-heading flex-wrap">
+            <h4>{t("access.policy.editor.connectionsList")}</h4>
+            {restricted && options.length > 0 && !searchQuery.trim() ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="text-xs text-primary hover:underline"
+                  onClick={() => props.onChange(createRecommendedConnectionGrantDraft(options))}
+                >
+                  {t("access.policy.editor.selectAll")}
+                </button>
+                <span className="text-muted-foreground">·</span>
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:underline"
+                  onClick={() => props.onChange(createRecommendedConnectionGrantDraft([]))}
+                >
+                  {t("access.policy.editor.deselectAll")}
+                </button>
+              </div>
+            ) : null}
           </div>
-          <p>{t("access.policy.editor.connectionsDefaultHint")}</p>
+          {restricted && options.length > 0 ? <p>{t("access.policy.editor.connectionsDefaultHint")}</p> : null}
           <div className="mb-2">
             <input
               type="search"
               className="w-full rounded border px-2 py-1 text-sm bg-background"
+              aria-label={t("access.policy.editor.searchConnectionsPlaceholder")}
               placeholder={t("access.policy.editor.searchConnectionsPlaceholder")}
               value={searchQuery}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+              }}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
           {groups.length > 0 ? (
             <div className="connection-grant-groups max-h-[380px] overflow-y-auto pr-1">
-              {groups.map((group) => (
-                <ProviderGroupSection
-                  key={group.service}
-                  group={group}
-                  listId={listId}
-                  isExpanded={expandedServices.has(group.service)}
-                  selectedIds={props.draft.ids}
-                  accessById={props.draft.accessById}
-                  toolPolicyById={props.draft.toolPolicyById}
-                  maxItems={connectionListMaxItems}
-                  onToggleExpand={toggleServiceExpand}
-                  onToggleGroup={toggleGroup}
-                  onSetGroupAccess={setGroupAccess}
-                  onToggleOption={(id, checked) =>
-                    props.onChange({
-                      mode: "restricted",
-                      ids: checked ? [...props.draft.ids, id] : props.draft.ids.filter((item) => item !== id),
-                      accessById: checked
-                        ? { ...props.draft.accessById, [id]: props.draft.accessById[id] ?? "read" }
-                        : Object.fromEntries(Object.entries(props.draft.accessById).filter(([item]) => item !== id)),
-                      toolPolicyById: checked
-                        ? props.draft.toolPolicyById
-                        : Object.fromEntries(
-                            Object.entries(props.draft.toolPolicyById).filter(([item]) => item !== id),
-                          ),
-                      allowProxyById: checked
-                        ? props.draft.allowProxyById
-                        : Object.fromEntries(
-                            Object.entries(props.draft.allowProxyById).filter(([item]) => item !== id),
-                          ),
-                    })
-                  }
-                  onSetOptionAccess={(id, access) =>
-                    props.onChange({
-                      mode: "restricted",
-                      ids: props.draft.ids.includes(id) ? props.draft.ids : [...props.draft.ids, id],
-                      accessById: { ...props.draft.accessById, [id]: access },
-                      toolPolicyById: props.draft.toolPolicyById,
-                      allowProxyById:
-                        access === "full" ? props.draft.allowProxyById : { ...props.draft.allowProxyById, [id]: false },
-                    })
-                  }
-                  onConfigureTools={(option) => setViewingToolsOption(option)}
-                />
-              ))}
+              {groups.map((group) =>
+                "options" in group ? (
+                  <ProviderGroupSection
+                    key={`connection:${group.service}`}
+                    group={group}
+                    listId={listId}
+                    isExpanded={expandedServices.has(group.service)}
+                    selectedIds={props.draft.ids}
+                    accessById={props.draft.accessById}
+                    toolPolicyById={props.draft.toolPolicyById}
+                    maxItems={connectionListMaxItems}
+                    onToggleExpand={toggleServiceExpand}
+                    onToggleGroup={toggleGroup}
+                    onSetGroupAccess={setGroupAccess}
+                    onToggleOption={(id, checked) =>
+                      props.onChange({
+                        mode: "restricted",
+                        ids: checked ? [...props.draft.ids, id] : props.draft.ids.filter((item) => item !== id),
+                        accessById: checked
+                          ? { ...props.draft.accessById, [id]: props.draft.accessById[id] ?? "read" }
+                          : Object.fromEntries(Object.entries(props.draft.accessById).filter(([item]) => item !== id)),
+                        toolPolicyById: checked
+                          ? props.draft.toolPolicyById
+                          : Object.fromEntries(
+                              Object.entries(props.draft.toolPolicyById).filter(([item]) => item !== id),
+                            ),
+                        allowProxyById: checked
+                          ? props.draft.allowProxyById
+                          : Object.fromEntries(
+                              Object.entries(props.draft.allowProxyById).filter(([item]) => item !== id),
+                            ),
+                      })
+                    }
+                    onSetOptionAccess={(id, access) =>
+                      props.onChange({
+                        mode: "restricted",
+                        ids: props.draft.ids.includes(id) ? props.draft.ids : [...props.draft.ids, id],
+                        accessById: { ...props.draft.accessById, [id]: access },
+                        toolPolicyById: props.draft.toolPolicyById,
+                        allowProxyById:
+                          access === "full"
+                            ? props.draft.allowProxyById
+                            : { ...props.draft.allowProxyById, [id]: false },
+                      })
+                    }
+                    onConfigureTools={(option) => setViewingToolsOption(option)}
+                  />
+                ) : props.noAuthMcp ? (
+                  <McpServiceRow key={`mcp:${group.service}`} provider={group} selection={props.noAuthMcp} />
+                ) : null,
+              )}
             </div>
           ) : (
-            <p className="policy-rule-empty">{t("access.policy.editor.noConnections")}</p>
+            <p role="status" className="policy-rule-empty">
+              {t("access.policy.editor.noConnections")}
+            </p>
           )}
           {issue ? (
             <p className="policy-rule-error">
@@ -1712,7 +1728,7 @@ export function ConnectionGrantEditor(props: ConnectionGrantEditorProps): ReactN
             </p>
           ) : null}
         </section>
-      )}
+      ) : null}
 
       {viewingToolsOption ? (
         <ConnectionToolPolicyDialog

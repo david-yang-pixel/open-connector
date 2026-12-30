@@ -417,6 +417,51 @@ describe("ProvidersPage route shell", () => {
     expect(markup).not.toContain("provider-detail-description");
   });
 
+  it("keeps registered no-auth MCP services in configured connections even without published tools", () => {
+    const service = { ...noAuthProvider, service: "inventory_mcp", displayName: "Inventory MCP", customMcp: true };
+    const markup = renderProvidersPage(
+      {
+        ...providerData,
+        providers: [noAuthProvider, service, { ...oauthProvider, customMcp: true }],
+        connections: [{ service: "clock", authType: "no_auth", virtual: true, metadata: {} }],
+      },
+      "/providers",
+    );
+    expect(markup).toContain('Configured connections <span class="provider-view-count">1</span>');
+    expect(markup).toContain('href="/providers/inventory_mcp"');
+    expect(markup).toContain("No-auth MCP");
+    expect(markup).toContain("0 tools");
+    expect(markup).toContain("No setup");
+  });
+
+  it("shows the actions of a no-auth MCP service without requiring an account", () => {
+    const service: ProviderDefinition = {
+      ...noAuthProvider,
+      service: "inventory_mcp",
+      displayName: "Inventory MCP",
+      customMcp: true,
+      actions: [
+        {
+          id: "inventory_mcp.find_items",
+          name: "find_items",
+          service: "inventory_mcp",
+          description: "Find items",
+          requiredScopes: [],
+          execution: {
+            ...executableActionExecution,
+            noAuthRunnable: true,
+            requiredAuthTypes: ["no_auth"],
+            needsCredential: false,
+          },
+        },
+      ],
+    };
+    const markup = renderProvidersPage({ ...providerData, providers: [service] }, "/providers/inventory_mcp");
+    expect(markup).toContain("No-auth MCP");
+    expect(markup).toContain('href="/actions/inventory_mcp.find_items"');
+    expect(markup).not.toContain('class="connection-manager"');
+  });
+
   it("labels no-auth providers as no setup instead of configured", () => {
     const markup = renderProvidersPage(
       {

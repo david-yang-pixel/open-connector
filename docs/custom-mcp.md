@@ -8,7 +8,7 @@ Choose a name that differs from existing provider names. Names are compared with
 
 Each service has one fixed endpoint and supports multiple connections. Supported authentication methods are:
 
-- **No authentication**: tools are discovered when the service is added.
+- **No authentication** discovers tools when the service is added. Find the service under **Providers → Configured connections → No-auth MCP**. Open it to inspect the tools, sync again, or disable and re-enable the service. A disabled service stays in the list.
 - **API key / Headers**: define header names and optional prefixes, then enter each connection's values in the existing connection form. For example, `Authorization` with the prefix `Bearer `, or `X-API-Key` with an empty prefix.
 - **OAuth**: Connect discovers authorization endpoints and registers a public PKCE client when supported. By default, the registered client is named `OOMOL Connect`. Set `OOMOL_CONNECT_CUSTOM_MCP_CLIENT_NAME`, `OOMOL_CONNECT_CUSTOM_MCP_CLIENT_LOGO_URI` and `OOMOL_CONNECT_CUSTOM_MCP_CLIENT_URI` to show your own name and links on consent screens. Services registered earlier keep their client. Supply a client ID and optional secret for a pre-registered application. Manual endpoint configuration is available when discovery is unavailable. Authorize an account after registering the service.
 
